@@ -137,7 +137,7 @@ The capture Standard Operating Procedure guides how a person records an indoor s
 
 ## 2. Video ingestion and preprocessing
 
-This stage decodes the video and extracts frames while preserving their source identity and timing. Quality filtering identifies unusable observations, such as severely blurred frames. Keyframe selection reduces redundant views while retaining useful coverage and connections between parts of the scene. This stage is the current implementation focus.
+This stage decodes the video and extracts frames while preserving their source identity and timing. Quality filtering identifies unusable observations, such as severely blurred frames. Keyframe selection reduces redundant views while retaining useful coverage and connections between parts of the scene. This stage is frozen after verification on the supplied captures.
 
 The stage is model-independent: it does not resize, reorder or group frames for a particular reconstruction model. The default input is one continuous video per venue with deliberate revisits; short patch clips may be added. The package is `src/preprocessing`, and its public entry point is `preprocess_capture(clips, output_dir, config=None, resume=True)`. Thresholds are in `configs/preprocessing.toml`.
 
@@ -201,13 +201,174 @@ The geometric front end estimates spatial information from the selected images. 
 
 VGGT and VGGT-Ω are examples shown in the diagram. The available predictions, and whether point maps or tracks are produced directly or derived separately, depend on the selected method.
 
+### Implemented VGGT interface
+
+`src/reconstruction/` provides `VGGTInference`, with explicit `load()`, reusable
+`predict()` and `unload()` methods. Each call jointly infers one image or an ordered
+sequence representing one scene on a CUDA GPU with sufficient memory. Both captures
+have run on the RTX A4000 machine; settings and limitations are recorded in
+[Project state](STATE.md). Torch, weights and Open3D are loaded lazily.
+
+`load_preprocessed_frames()` consumes the frozen `load_result()` handoff, defaults
+to geometry frames, and orders views by clip then source PTS. Model-specific
+preparation resizes and pads without cropping. Frame IDs, timestamps, selected-frame
+rotation metadata, valid-image masks and pixel-centre transforms are retained.
+`reconstruct_preprocessed()` passes those views jointly to VGGT; graph optimization
+and independent-chunk alignment are not part of this adapter.
+
+The CPU `ReconstructionResult` includes model-grid RGB, depth/confidence, camera
+encodings and decoded matrices, direct point maps/confidence, depth-derived world
+points and optional tracks/visibility/confidence. OpenCV extrinsics map world to
+camera (`X_cam = R X_world + t`); inverse poses and upright-source intrinsics are
+also supplied. Geometry uses arbitrary scene units, not metric scale.
+
+The root script `get_recon.py` and `namma-reconstruct` entry point save processed
+arrays/provenance and a filtered RGB point cloud under
+`outputs/<capture_id>/reconstruction/`. Open3D exports and displays the cloud.
+`--no-view` supports headless GPU export; `--view existing.ply` and standalone
+`view_point_cloud.py PATH.ply` view saved geometry without model loading.
+Array shapes, preparation and commands are documented in
+[Running VGGT reconstruction](RECONSTRUCTION.md).
+
+### Optional floor-plane postprocessing
+
+`src/reconstruction/floor.py` and root `align_floor.py` provide a separate
+`floor_aligned/` export. A pretrained semantic model identifies floor/rug pixels;
+confidence-filtered world observations support robust scene/local floor planes.
+Global rigid leveling establishes Z-up/floor Z=0. Optional per-view rigid
+floor constraints assume one flat floor, interpolating plane estimates when the
+floor is unseen. This does not perform bundle adjustment, metric calibration or
+general multi-view registration. The original reconstruction remains in its original
+frame; aligned clouds, per-frame transforms and adjusted cameras are explicit
+separate artifacts. See [floor detection and alignment](RECONSTRUCTION.md#floor-detection-and-alignment).
+
+### Overlapping high-resolution section alignment
+
+`src/reconstruction/sections.py` adds an explicit alternative to whole-capture joint
+inference. It reconstructs overlapping source-frame windows sequentially, records
+GPU peak memory and cache provenance, and retains each window's original predictions.
+`section_registration.py` estimates positive-scale, proper-rotation Sim(3) transforms
+from identical source-frame/model-pixel observations using balanced RANSAC and robust
+weighted refinement, with tolerance scaled by camera-to-observation distance.
+Independent whole interior overlap frames validate each connection; shared endpoint
+views remain separate stress diagnostics and are excluded from fitting.
+`section_benchmark.py` revalidates image revisits and their spatially distributed 3D
+support before they become graph constraints. The first section fixes the gauge;
+robust global optimization jointly estimates section-local-to-global similarities.
+
+`section_evaluation.py` tests multiscale robust point-to-plane ICP at the established
+scale. A correction is applied only when exact held-out correspondences improve and
+absolute section-support checks still pass. The optimized graph is checked again
+on held-out overlaps. This is section-level registration, not per-frame bundle
+adjustment: internally inconsistent views can remain within an accepted section.
+
+The root `align_sections.py` orchestrates inference and alignment; separate
+`validate_section_alignment.py` and `inspect_section_alignment.py` provide real
+image-feature comparison against the original reconstruction and headless inspection
+of the saved PLY. Coorg execution writes exclusively under
+`outputs/coorg_bnb/section_alignment/`. Every source frame contributes observations
+from one owner section, selected by distance from section boundaries. No spatial
+observation fusion is performed. Original preprocessing and reconstruction artifacts
+remain separate. See [section alignment](RECONSTRUCTION.md#high-resolution-section-alignment).
+
+At this boundary, `X_global = s R X_section + t`, in arbitrary scene units.
+Camera centers receive the similarity; camera orientations receive only `R`, and
+camera z-depth receives `s`. Exported inverse extrinsics therefore remain rigid.
+Each point retains source frame index, model-pixel identity, confidence and owner
+section; source timestamps/rotations/image transforms remain in the manifest and
+per-section metadata. The PLY contains XYZ/RGB; its NPZ companion carries provenance.
+
+### Loop closure (`src/loop_closure/`)
+
+The loop-closure stage reads a finished `section_alignment/` directory **read-only** and
+writes to a separate directory (default `outputs/<capture>/loop_closure/`). It shares
+one loop detection step: DINOv2 retrieval of frame pairs more than 20 s apart, verified
+with ALIKED/LightGlue on the shared 518-pixel model grid. Each verified pair is
+assigned a role: a method-A chunk centre, a training pair, or a held-out pair that no
+method uses.
+
+- **Method A (VGGT-Long-style loop chunks):** VGGT jointly infers the frames around both
+  ends of a loop. The chunk is registered to each owner section on exact shared pixels,
+  and the composed Sim(3) becomes a `loop_chunk` edge in the existing section graph.
+  Held-out frames and the loop pair's own feature matches gate each edge.
+- **Method B (bundle adjustment):** per-frame pose and log depth-scale increments plus
+  track points minimize robust reprojection error, with a log-depth prior to VGGT depth.
+  It starts from the baseline graph and, if A ran, from A as well.
+
+Every method exports `cameras.npz` (`frame_ids`, `owners`, `camera_to_world` 4×4,
+`depth_scale`, model-grid `intrinsics`) and a `point_cloud.npz|ply` in the section-export
+schema. A frame's points are `camera_to_world · (depth_scale · owner depth)`. All methods
+are compared on identical correspondences in `comparison.json`. See
+[LOOP_CLOSURE.md](LOOP_CLOSURE.md).
+
+### Dense full-resolution SfM (`src/sfm/`)
+
+The VGGT stages solve 161 geometry frames at 518 px. Photoreal splatting needs many more
+views with sub-pixel cameras at full resolution, so this stage solves its own cameras:
+
+- **Input:** a preprocessing output directory (scores for every video frame, clip
+  metadata) and the source video. A loop-closure `cameras.npz` is optional: it seeds the
+  focal length and is used afterwards as an independent check.
+- **Processing:** the sharpest unflagged frame in every 0.25 s window, plus all geometry
+  frames, exported upright at full resolution with their `<clip_id>:<pts>` IDs. ALIKED
+  features at 1600 px feed LightGlue on sequential pairs (±8 frames). DINOv2 retrieval
+  pairs more than 4 s apart are kept only with ≥60 non-planar epipolar inliers. COLMAP
+  verification, then the pycolmap global mapper (GLOMAP), with one shared
+  OPENCV camera (SIMPLE_RADIAL bent the Coorg entrance floor). The result is undistorted
+  to PINHOLE. `densify` registers extra frames by PnP; `floor_ba` measures what
+  flattening a floor costs in reprojection (diagnostic).
+- **Output:** `frames.json`, `images/`, `sparse/<k>/`, and `undistorted/{images,sparse}`
+  (the splatting hand-off). Also `report.json` (registration, reprojection error and VGGT
+  comparison after a Sim(3)) and `inspection/topdown.png`. Contract details are in
+  `src/sfm/contracts.py`.
+
 ## 4. Geometric reconstruction
 
 Reconstruction combines the estimated observations into a coherent scene representation. It aligns and fuses points, removes inconsistent observations, estimates surfaces and generates geometry suitable for downstream use. The visual representation and the geometry used for spatial reasoning serve different purposes.
 
+The implemented previews concatenate confidence-filtered observations in VGGT's joint
+scene frame or the explicitly optimized section frame, excluding padded/invalid
+geometry and optionally limiting the point count. They are point-cloud previews,
+not fused surfaces or navigation meshes.
+
 ### Photorealistic representation: 3D Gaussian splatting
 
 Gaussian splatting represents the scene using 3D Gaussian primitives whose appearance is fitted to captured images using estimated cameras. Rendering these primitives supports views from positions other than the original capture viewpoints. Its role is to provide the visual appearance of the digital twin.
+
+The authored implementation is `src/splatting`. Its handoff is a schema-1 JSON
+manifest referencing aligned RGB images, decoded camera-head intrinsics and
+world-to-camera poses, refined camera-Z depth and refined world-space point maps.
+It preserves source frame IDs, timestamps, image transforms and scene units.
+Training-only point fusion initializes Gaussians; fixed-camera RGB/SSIM and depth
+optimization uses gsplat with budgeted adaptive refinement. Checkpoints retain
+optimizer/refinement/RNG state; standard Gaussian PLY retains all SH coefficients.
+
+`src/rendering` supplies the shared differentiable RGB/alpha/camera-Z renderer.
+The root scripts `train_gaussian_splat.py`, `render_gaussian_splat.py` and
+`view_gaussian_splat.py` train, render posed views and launch a Python/Viser viewer.
+All execution targets the development server. No reconstruction or visual-quality
+verification has been performed for this stage yet. The exact schema, commands,
+configuration and verification procedure are in [SPLATTING.md](SPLATTING.md).
+
+A second trainer, `src/splatting/sfm_training.py` (`train_sfm_splat.py`), consumes the
+`src/sfm` hand-off: undistorted PINHOLE images, COLMAP poses and sparse points. It seeds
+Gaussians at SfM points and densifies with gsplat's MCMC strategy. It also learns a
+per-image pose increment and a per-image affine colour transform. The colour transforms
+are kept zero-mean, so the canonical colours equal the average exposure. It writes the
+same `scene.ply` + sidecar and a `cameras.json` (refined training poses), so the shared
+renderer and viewer work unchanged.
+
+Large captures are trained as time blocks of one SfM model (`time_range_s`, global
+holdout). `merge_blocks` gives each Gaussian to the block whose cameras observe its
+position best (Σ 1/depth²). A short joint fine-tune (`--initial-ply`, no densification)
+then removes cross-block floaters. `web_export` prunes near-transparent Gaussians and writes
+a 32-byte-per-Gaussian `.splat`; `flythrough` renders a smoothed trajectory video, and
+`tour` a whole-model video (build-up, cut-away orbit, rooms, an in-room look-around
+through the filmed directions, walkthrough with plan).
+`transfer` moves a trained splat onto re-solved cameras of the same images (local
+similarities from shared 3D points), for a fine-tune instead of retraining. `visibility`
+measures each Gaussian's blending weight in the training views and prunes those that
+never show.
 
 ### Scene geometry: mesh / TSDF
 
