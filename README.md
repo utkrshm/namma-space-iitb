@@ -128,3 +128,5 @@ It is not required before reconstruction.
 Developed for the Namma Space challenge at IIT Bombay Techfest '26. Round 1 asks
 for one 3–5 minute demonstration video covering scope, capture and the web walkthrough,
 alongside the live viewer link, technical abstract and code repository.
+
+**Note:** For a log of all the experiments run by our team throughout Round 1, please checkout the `master` branch.
