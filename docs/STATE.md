@@ -2,6 +2,13 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
+**Last updated:** `26-10-26 11:20:28 IST`
+
+## Current Focus
+
+Current work is on `feat/reconstruction` at `b5878d2`, focused on stabilizing base
+reconstruction. Both full captures have real reconstructed point clouds and separate
+floor-aligned exports. The interactive viewer remains unexecuted by the agent.
 **Last updated:** `11-11-26 16:49:26 IST`
 
 ## Historical experiment preservation
@@ -331,6 +338,7 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 ### Gaussian splatting — original authoring record
 | VGGT inference and point-cloud export | Verified on both captures; Coorg original/section clouds also reviewed headlessly |
 | Floor-plane alignment | Implemented and verified on real outputs; Coorg floor residuals reduced, cross-view drift remains |
+| Experimental multi-view refinement | Deferred; explored too early on separate branch `fix/recon-mv-refinement` (not implemented in this branch) |
 | Coorg high-resolution section alignment | Verified on real Coorg outputs: connected global graph, all seven primary handoffs pass, improved consistency and visual structure; residual distortion remains |
 | Multi-view camera/depth refinement | Implemented and exercised on Coorg and M Block; all execution checks and audits completed, scene-quality goal not met |
 | Loop closure (`src/loop_closure/`) | Implemented and run on real Coorg outputs; B gives a measurable gain (sequential −35%, held-out loops −10%); dining-wing drift and wall layering remain (no verifiable dining loop in this capture) |
@@ -342,6 +350,29 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 
 ## Latest Decision
 
+- **Timestamp:** `26-10-26 10:23:01 IST`
+- **Decision:** Focus `feat/reconstruction` on base reconstruction; defer multi-view refinement experiments as a promising direction explored too early.
+- **Reference:** “Focus base reconstruction; defer refinement experiments” in [PLANS.md](PLANS.md).
+
+- **Timestamp:** `21-10-26 15:58:08 IST`
+- **Decision:** Export separate semantic/RANSAC floor-aligned clouds; preserve Room with one rigid transform, use explicit single-floor per-view constraints for Coorg, and retain camera/point provenance.
+- **Reference:** “Floor-constrained point-cloud postprocessing” in [PLANS.md](PLANS.md).
+
+## Current Progress
+
+### Deferred refinement experiments
+
+- User-directed status: per-view camera/depth refinement is a **promising direction,
+  but explored too early**. It improved measured correspondence and some living-wall
+  appearance, while unsupported components and entrance layering remain unresolved.
+- Revisit only after base reconstruction is stabilized. The experiment is preserved
+  on `fix/recon-mv-refinement` at commit `6c7d168`; it is not implemented in this
+  branch. Its targeted suite reported **88 passed** on that experimental branch only.
+- The experimental run reported dense components **8 → 3**, but persistent entrance
+  quality issues; these are exploratory results, not a validated claim that this
+  branch or method is superior. Generated artifacts remain in ignored local
+  `outputs/coorg_bnb/multiview_refinement/` and
+  `outputs/room_m_block/multiview_refinement/`.
 - **Timestamp:** `26-10-26 10:20:08 IST`
 - **Decision:** Preserve multi-view refinement as promising but premature; defer it until base reconstruction is stabilized, reassess its interaction then, and make `feat/reconstruction` active work. No comparative superiority claim is supported.
 - **Reference:** “Defer multi-view refinement and return to reconstruction” in [PLANS.md](PLANS.md).
@@ -782,6 +813,13 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 - `uv run --no-sync ruff check view_point_cloud.py`,
   `uv run --no-sync ruff format --check view_point_cloud.py`, `uv lock --check`
   and `git diff --check`: passed.
+
+### Camera-traversal viewer (26-10-26 11:20:28 IST)
+
+- Added `--follow-cameras` to `view_point_cloud.py` to play saved clouds along
+  VGGT, section-aligned or refined camera poses at 3 fps. Camera artifacts are
+  auto-discovered beside the cloud or can be passed explicitly. Focused tests pass
+  (**6 passed**); interactive playback remains for the user to confirm.
 
 ### Reconstruction interface (initial verification, 21-10-26 12:08:13 IST)
 
