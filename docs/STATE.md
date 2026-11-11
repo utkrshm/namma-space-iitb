@@ -18,6 +18,135 @@ The latest execution checklist, JSON-derived measurements, exact commands and
 remaining checks are in [REFINEMENT.md](REFINEMENT.md). Results recorded here are
 the current machine's actual outputs; older results below remain historical and are
 not substituted for these runs. See [PLANS.md](PLANS.md) for the adopted design.
+**Last updated:** `04-11-26 05:06:30 IST`
+
+## Current Focus
+
+**Blocker (since 03-11-26 ~18:50 IST): the GPU is down.** `nvidia-smi` cannot get a
+device handle and CUDA finds no device; it needs an admin (reset, driver reload or a
+full power-off; see `outputs/automation/GPU_DOWN.md`). Everything below that needs the
+GPU is queued to run on its own when it returns (`outputs/automation/IMPROVE_LOOP.md`).
+
+Done since, CPU-tested only (GPU tests and re-renders not run), see [PLANS.md](PLANS.md)
+03-11-26 23:25 to 04-11-26 01:12:
+- code-review fixes: area numbering across stages, a hang on videos over ~15 min,
+  mirrors no longer delete the room behind their wall, mid-run training resume, the
+  fill depth double division, reflector cache and frame counts;
+- occlusion-aware block merge (a candidate cause of the new_home border losses);
+  exact half-resolution reflection canvas; decoding with the frame's colour range;
+- walkthrough and highlight clips paced by turning as well as distance (at most 45°/s,
+  was up to 700°/s), tilt at most 35° down;
+- tour overview and demo build-up framed on the kept geometry (m-block's orbit sat above
+  its far walls); look-arounds try up to 5 standing points per area (skipped in 6 of 9
+  areas before); `scripts/rerender.py` re-renders finished runs' tours and demos;
+- audit and fill redone after a retrain (`made_from`); atomic writes for every file a
+  resumed run reuses; A/B runs scale `refine_stop` with their steps;
+- two options, off until their A/B tests run: a plane prior for walls, floors and
+  ceilings (`splat.planar_prior`) and a per-image bilateral colour grid
+  (`splat.bilateral_grid`);
+- a CPU rasterizer behind the same render call (`splat.raster`), so tours, demos and
+  audits can be rendered and checked without the GPU (`scripts/cpu_preview.py`). The
+  first CPU tour of vyas_room_v4 with the new tour code shows both look-arounds (both were
+  skipped before) and the whole room in the overview;
+- the vyas_room door haze is moving content: the door is open in 00030–00044 and shut
+  (door closer) in 00422–00430. In the 30k model the open leaf is gone and a dark haze
+  remains, because 45 frames see through where it was. A free-space check of the depth
+  targets (`spacegen.transients`, `splat.transient_views`, off until its A/B test,
+  `ab_queue4.sh`) leaves such pixels out of training. It flags 14 of 394 vyas_room
+  images (mostly the open door), almost nothing on m-block and nothing on new_home.
+
+- tours and demos render with the capture's own exposure near each view
+  (`spacegen.exposure`). The white haze around vyas_room's window was the video's
+  average exposure, brighter than the phone's whenever the window was in view. On held-out
+  views, blending the neighbouring training cameras' colour maps gives 22.06 → 26.15 dB
+  (vyas_room), 20.71 → 26.75 (m-block) and 22.33 → 24.85 (new_home). The CPU tour
+  shows the window grille and no haze. Held-out `psnr` and `psnr_cc` are unchanged; a
+  new `psnr_nb` scores renders with the neighbours' exposure, as the videos show them;
+- CPU previews found two more tour faults, both fixed. The overview showed no floor on
+  vyas_room and m-block: a glossy floor is learned as a half-transparent surface over a
+  mirrored room, and the cut dropped what lies under it. And m-block's walkthrough ended
+  in a smear: the video ends looking down at a bed, so walks now leave out a start or
+  end steeper than 45° down.
+
+Work is on `feat/spacegen`: `spacegen/`, a standalone pipeline from any indoor video to
+a Gaussian splat with tour and demo videos (see `spacegen/docs/ARCHITECTURE.md`,
+`spacegen/docs/LEARNINGS.md`, `spacegen/docs/BENCHMARKS.md`). Latest change: near doors
+and mirror/window reflections ([PLANS.md](PLANS.md), 31-10-26 20:34:02):
+- metric depth (Depth Anything V2 Metric Indoor) for surfaces nearer than the SfM points;
+- gap seeds;
+- guarded screen-size pruning;
+- hard-view sampling;
+- a planar reflection layer for mirrors and windows. The floor reflector is built but
+  off by default.
+
+On `vyas-room` at 10k steps:
+- held-out PSNR 23.14 dB vs 23.32 for the previous default (colour-corrected 29.04 vs 28.91);
+- the door leaf appears in its frames;
+- mirror views gain 0.9–1.8 dB.
+
+Full remakes (30k steps), all on Drive in "spacegen v4 — doors + mirror reflections
+(01 Nov 2026)" as `<label>_v4-doors-mirrors_{splat.zip,tour.mp4,demo.mp4}`:
+
+| Run | Held-out PSNR | Colour-corrected | SSIM | LPIPS | Against the previous build |
+|---|---|---|---|---|---|
+| `vyas_room_v4` | 22.35 | 28.32 | 0.871 | 0.304 | v3: 22.30 / 28.06 / 0.867 / 0.307; mirror frames +1.6–1.8 dB, door frames +1.1–1.4 dB |
+| `new_home_v2` | 22.50 | 26.55 | 0.873 | 0.411 | v1: 23.30 / 26.93 / 0.877 / 0.413 (same 124 frames); 52 frames lose > 1 dB, 19 gain > 1 dB |
+| `coorg` | 21.30 | 25.68 | 0.840 | 0.411 | no earlier `spacegen` build (the 29 Oct model used other cameras) |
+| `new_home_v3` (2 blocks) | 22.97 | 26.79 | 0.876 | 0.412 | splat zip only; see the regression note below |
+| `room_m_block_v4` | 20.80 | 27.20 | 0.845 | 0.306 | first build of `room_m_block.mp4`; single model, 1.5M Gaussians, no reflection layer |
+
+The `new_home` regression ([PLANS.md](PLANS.md), 01-11-26 14:45:00): the settings are
+not the cause (10k-step tests: this change's seeds, pruning guard, reflections and hard
+views help `new home` by 0.37 dB; the 3f7310e priors cost it 0.25 dB). The block count
+is: 2 blocks instead of 3 score 22.97 / 26.79 against 22.50 / 26.55 (v1: 23.30 / 26.93),
+and frames near block borders still lose up to 6 dB. Next: single-model training for
+captures that fit in GPU memory. GPU tests pass (01-11-26 18:05). Paused: the benchmark
+queue (`outputs/spacegen/queue`).
+
+`room_m_block` films the floor and beds from above for its second half, so the cameras'
+mean image-up leaned 68° from vertical, no floor was found and its first tour was tilted.
+The floor search now also uses the cameras' x axes ([PLANS.md](PLANS.md), 02-11-26
+00:50:00); the other three homes keep the same up (within 0.3°). Audit, fill, tour and
+demo were rebuilt on the same splat and checked: level walkthrough, top-down overview.
+
+Fixed during the remakes: the fill stage rendered its probe views with gradients on, so
+with reflections (a mirrored pass per plane) Coorg ran out of GPU memory; the render is
+now under `torch.no_grad()`. The first `new_home_v2` run and the 2-block test were killed by systemd-oomd (memory
+pressure in the user session, not RAM use); training now resumes from a final checkpoint.
+
+Known limits:
+- standard 3DGS viewers ignore the reflection properties;
+- the door is still patchy at 10k steps;
+- the window in `vyas-room` (frames 00208, 00216) stays blown out.
+
+Earlier focus (`feat/dense-sfm-splat`):
+
+Work is on `feat/dense-sfm-splat`. It adds full-resolution cameras (`src/sfm/`, see
+[SFM.md](SFM.md)) and photoreal Gaussian splatting of the whole Coorg house
+(`train_sfm_splat.py` → block training → visibility merge → joint fine-tune; see
+[SPLATTING.md](SPLATTING.md#splatting-from-dense-sfm-cameras-train_sfm_splatpy--verified-on-coorg)).
+Final model: `outputs/coorg_bnb/splat_runs/opencv/finetune_2` (published in
+`results/coorg_bnb/`): merged blocks, 8 frames/s and a depth prior, moved onto the
+OPENCV-lens cameras and fine-tuned. On the 20 held-out frames it scores 25.39 dB raw /
+27.37 dB colour-corrected, SSIM 0.90; at the 518 grid it scores 26.3 dB raw, against
+17.07 dB for the earlier VGGT splat. The tour video now includes an in-room look-around.
+
+Earlier focus (`feat/LoopClosure`):
+Work is on `feat/LoopClosure` (from `fix/recon-section-alignment`): loop closure for the
+global camera drift seen in the Coorg section-aligned cloud. Two methods are compared,
+VGGT-Long-style loop chunks (A) and bundle adjustment (B), plus an optional square-walls
+arm (M). See [LOOP_CLOSURE.md](LOOP_CLOSURE.md).
+
+Previous focus (`fix/recon-section-alignment`) was motivated by inspecting the initial
+Coorg BnB reconstruction against its source frames: overlapping/warped surfaces,
+detached fragments and inconsistent camera/depth geometry persist after floor
+leveling. All 161 selected Coorg frames now have a 518-resolution section-aligned
+export: four 36-view sections plus four 24-view tail sections, with an optimized
+eight-node/13-edge Sim(3) graph. Independent matched-observation consistency and
+actual-PLY visual inspection improve substantially over the initial 252 run.
+Residual wall/pose distortion and imperfect loop closure remain. Observation fusion
+is deferred pending the user's explicit instruction.
+See the detailed adopted decision in [PLANS.md](PLANS.md).
 
 ## Stage Status
 
@@ -31,6 +160,11 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 | Floor-plane alignment | Implemented and verified on real outputs; Coorg floor residuals reduced, cross-view drift remains |
 | Coorg high-resolution section alignment | Verified on real Coorg outputs: connected global graph, all seven primary handoffs pass, improved consistency and visual structure; residual distortion remains |
 | Multi-view camera/depth refinement | Implemented and exercised on Coorg and M Block; all execution checks and audits completed, scene-quality goal not met |
+| Loop closure (`src/loop_closure/`) | Implemented and run on real Coorg outputs; B gives a measurable gain (sequential −35%, held-out loops −10%); dining-wing drift and wall layering remain (no verifiable dining loop in this capture) |
+| Gaussian splatting (`src/splatting`) | Implemented (awaiting verification on development server) |
+| Shared rendering and Python/Viser viewer | Implemented (awaiting verification on development server) |
+| Dense full-resolution SfM (`src/sfm/`) | Verified on Coorg: 927/927 frames, 1.31 px, loops checked by rotation and epipolar fit |
+| SfM-input splatting, block merge, web export, fly-through, tour video (`src/splatting/sfm_*`, `merge_blocks`, `web_export`, `flythrough`, `tour`) | Verified on Coorg: held-out 23.9/27.0 dB, SSIM 0.91; visually inspected |
 | Surface reconstruction, scene understanding and navigation | Planned |
 
 ## Latest Decision
@@ -150,6 +284,183 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
   `missing_surfaces_evidence.jpg`, `section_colored_views.jpg`,
   `camera_comparison_08.jpg` and the six `full_video_*.jpg` sheets in that directory.
   No application code changed and no tests were added/run for this execution review.
+- **Timestamp:** `30-10-26 10:30:00 IST` (outcome 11:10)
+- **Decision:** Show each room from inside with a look-around that turns only through
+  directions filmed from its standing point. Supersample tour renders. Keep the
+  free-viewpoint training terms as options; the final model is unchanged.
+- **Reference:** “Free-viewpoint quality: solid surfaces and an in-room look-around” in
+  [PLANS.md](PLANS.md).
+
+### Earlier decision (29 Oct)
+
+- **Timestamp:** `29-10-26 17:20:00 IST` (amended 21:50)
+- **Decision:** Solve Coorg's cameras with the OPENCV lens model; move the trained splat
+  onto re-solved cameras (`transfer_splat.py`) and fine-tune; tour video with a local
+  floor.
+- **Reference:** “Flat-floor check, corrected cameras for the entrance, and a robust tour
+  video” in [PLANS.md](PLANS.md).
+
+### Earlier decision
+
+- **Timestamp:** `26-10-26 19:11:38 IST`
+- **Decision:** Add a separate read-only loop-closure stage and compare VGGT loop chunks (A) with bundle adjustment (B) on identical held-out correspondences.
+- **Reference:** “Loop closure for global camera drift (two compared methods)” in [PLANS.md](PLANS.md).
+
+### Previous decision
+
+- **Timestamp:** `25-10-26 14:12:41 IST`
+- **Decision:** Use depth-scaled robust section registration with independent interior handoff validation, explicit endpoint stress reporting, verified revisit constraints and a global Sim(3) solve. Keep the first four 36-view sections and use four 24-view tail sections. Reject ICP corrections that do not improve held-out agreement.
+- **Reference:** “Depth-scaled fitting and independent interior handoff validation” in [PLANS.md](PLANS.md).
+
+## Current Progress
+
+### Dense SfM and photoreal splatting on Coorg (`feat/dense-sfm-splat`)
+
+- **Recorded `28-10-26 21:13:39 IST`:** 927 frames (4 per second plus the 161 geometry frames) were
+  solved at 1080×1920.
+  - GLOMAP with every retrieval pair folded the trajectory: false loops on repeated
+    grilles and doors, 10–20% of the pairs, with 100–180° rotation error.
+  - A three-pass solve fixed it: sequential → loops checked by rotation → loops checked
+    by epipolar fit. The last pass also removed translated-grille false loops at the
+    entrance.
+  - Final cameras (`sfm_loops2`): 1.31 px, 3 small trajectory breaks, true loops fit
+    to 0.97 px median.
+- **Splat training (`train_sfm_splat.py`):** MCMC, per-image pose and colour corrections,
+  coarse-to-fine resolution. Root causes found and fixed:
+  - MCMC noise was not scale-normalized (≈ radius² too strong), which caused fog.
+  - Gaussian sizes were unbounded; there was no screen-size pruning (near-camera
+    floaters, out-of-memory errors).
+  - Budgets above 1.6M were unstable for the whole house.
+  - The best single model (`full_loops2_v6b`) scores 19.05/21.6 dB, SSIM 0.80.
+- **Blocks:** entrance 0–74.5 s, living room 74.5–180 s, dining 180–216 s, each trained on
+  the same cameras with the global holdout (25.8–29.3 dB colour-corrected on their own
+  views).
+  - Nearest-camera merge: 20.6 dB. Visibility-weighted merge: 24.4 dB (colour-corrected,
+    at half resolution).
+  - A 6k-step joint fine-tune gives 23.9 / 27.0 dB; a second 10k-step pass gives the final
+    24.6 / 27.6 dB, SSIM 0.91. SH degree 3 is needed (SH2 −0.9 dB, SH0 −3.7 dB).
+- **Blur filter experiment:** a third fine-tune without motion-blurred training frames tied
+  (24.65 / 27.48 dB, SSIM 0.90), so `merged_finetune2` stays final. The 200 s and
+  72–80 s weak spots are capture-limited (blurred or textureless source frames).
+- **Further experiments (29-10-26):**
+  - Bigger per-block budgets: worse for the entrance and living room, +0.2 dB for dining.
+  - Monocular depth prior: −0.4 dB on held-out views, fewer floaters in offset views
+    (2.65 → 2.35% of pixels), worse at the entrance.
+  - **Densification (`densify_sfm.py`):** 834/842 extra frames (8 per second) registered by
+    PnP into `sfm_loops2`, with a median of 1814 inliers. The previous model renders them at
+    28.87 dB, the same as its training frames.
+  - Fine-tuning on the dense frames plus the depth prior gives the new final model
+    `merged_dense8_depth`. Further gains need a recapture: slower passes at 199–201 s and
+    72–80 s, and a loop back from the dining room.
+- **In-room look-around and free-viewpoint tests (30-10-26, recorded 11:10 IST):**
+  - *Request:* the user asked for a room without black spots, smears or merged objects,
+    and for a view from inside each room before the walkthrough.
+  - *Diagnosis:* eye-level renders along the path match the video. A level 360° turn from
+    a room's middle smears walls and leaves dark gaps under the ceiling. 88% of the
+    Gaussians never show in a training view, but removing them
+    (`prune_invisible.py`) changes nothing. The smears are visible Gaussians in the wrong
+    place, in directions nobody filmed from there.
+  - *Training tests (not adopted):*
+    - Random background plus a flatness term plus depth prior 0.2 (`solid.toml`) scores
+      25.46 / 27.22 dB and wins only 7 of 20 views.
+    - MCMC regrowth lost 2–3 dB; relocating all dead Gaussians at once gave NaN. The
+      trainer now stops on a non-finite loss.
+  - *Tour:* part 4 is a look-around per room (the living hall gets two). It picks the
+    standing point by its filmed arc and a render score that penalises close surfaces.
+    It follows the phone's tilt and trims 20° off each end of the arc. Renders are
+    supersampled 1.5×.
+  - *Visual inspection:* contact sheets every 2 s of the new tour. All four look-arounds
+    are clean: the entrance bay window and crocs; the sofa and coffee table; the TV wall
+    with the dining room through the door; the dining table, laptop and chairs. The
+    build-up no longer shows a hole in the hall floor (reveal distance 1.6 → 3 camera
+    heights). Published as `results/coorg_bnb/coorg_tour.mp4` and
+    `look_around_frames.jpg`.
+  - *Checks:* `uv run --no-sync pytest -q tests/splatting tests/sfm`: 47 passed (CUDA
+    tests on the A4000). Ruff passes on the changed files.
+- **Entrance floor and tour video (29-10-26, recorded 22:20 IST):**
+  - *Problem:* the user found a black hole in the tour's plan view at 1:09. The
+    single-coefficient lens solve had sunk the foyer and mat-corridor floor
+    0.25–0.3 camera heights, and the tour's one global floor cut it away.
+  - *Tour fix:* the tour measures the floor locally and filters glossy-floor reflections
+    and floaters.
+  - *Camera fix:* cameras re-solved with the OPENCV lens model (`sfm_opencv`, 1.27 px;
+    floor spread 0.144 → 0.059 camera heights), then densified (`sfm_opencv_dense8`,
+    806/826 extra frames).
+  - *New final model `opencv/finetune_2`:* the splat transferred and fine-tuned. Held-out
+    25.39 / 27.37 dB, SSIM 0.904; worst view 20.3 → 21.2 dB (colour-corrected, half
+    resolution); floaters 2.48%.
+  - *Visual inspection:* `results/coorg_bnb/heldout_overview.jpg` (real | previous final |
+    new final) and tour frames at the entrance, orbit and walkthrough. The entrance floor,
+    mat and crocs show in the plan, and the 50 s door floater is gone.
+  - *Failed attempts:* an incremental solve, floor-constrained BA, a piecewise similarity
+    and a split focal length (see [SFM.md](SFM.md)).
+- **Visual inspection (earlier):** `outputs/coorg_bnb/final/heldout_overview.jpg` (real frame |
+  VGGT splat | new splat) and `flythrough_frames.jpg` from
+  `outputs/coorg_bnb/final/coorg_flythrough.mp4` (1387 frames).
+  - Sharp: furniture, curtains, inlays, grilles.
+  - Remaining weak spots: a floater at the left edge of the 50 s door view, a soft shelf
+    at 200 s, and the blank-ceiling pan at 72–80 s. The 113 s and 200 s held-out views
+    are not better than the VGGT splat.
+- **Web export:** pruning at opacity < 0.02 leaves 2.08M Gaussians with no PSNR change.
+  The full-SH PLY is 491 MB; the 32-byte `.splat` is 63 MB (it loses view-dependent
+  colour, −3 dB).
+- **Checks:** `uv run --no-sync pytest tests -q`: 117 passed, 1 skipped, 1 xfailed (CUDA
+  tests ran on the A4000). Ruff passes on the changed files.
+
+### Gaussian splatting — authored, not executed
+
+- **Recorded `27-10-26 02:46:18 IST`:** Added `src/splatting`, `src/rendering`,
+  `configs/gaussian_splatting.toml`, an example scene manifest, root training/rendering/
+  viewing scripts, CLI entry points, optional dependency groups and stage exports.
+- The input contract requires aligned RGB, decoded VGGT camera-head world-to-camera
+  extrinsics/intrinsics, refined camera-Z depth and world-space point maps. It
+  records source frame IDs/timestamps, image transforms, scale and optional masks/
+  confidence. Shapes, camera transforms and own-camera depth/reprojection agreement
+  are checked explicitly. Paths support per-frame NPY and named/indexed NPZ arrays.
+- Training-only bounded point sampling, multiview depth support, voxel fusion,
+  outlier removal and nearest-neighbor scales seed fixed-camera RGB/SSIM/depth
+  optimization. Budgeted adaptive refinement retains optimizer alignment. Checkpoints
+  save parameters, optimizer/refinement/RNG state, input fingerprints and versions.
+- Export includes standard full-SH Gaussian PLY, metadata, numeric metrics and
+  reference/render previews. The shared renderer produces RGB/alpha/camera-Z depth;
+  the server-side Python/Viser viewer uses it for view-dependent appearance.
+  The integer-centre VGGT to half-integer gsplat raster convention is converted
+  explicitly at the rendering boundary.
+- Tests are written for file/camera contracts, geometry filtering, holdout exclusion,
+  budgets, SH PLY and Adam checkpoint continuation, NaN-safe losses, topology state,
+  real CUDA training/rendering and raster pixel-centre alignment. **All are not run.**
+  No fake renderer or substitute model was used.
+- [SPLATTING.md](SPLATTING.md) documents the exact contract, API, server commands,
+  outputs, limitations and verification steps. `uv.lock` is unchanged because
+  dependency resolution must be performed on the development server.
+
+
+
+### Loop closure on Coorg (`feat/LoopClosure`)
+
+- **Recorded `26-10-26 20:25:16 IST`:** `close_loops.py outputs/coorg_bnb/section_alignment
+  --output-dir outputs/coorg_bnb/loop_closure` ran all arms on the A4000. The section
+  directory was read-only; every artifact is under `outputs/coorg_bnb/loop_closure/`.
+- 494 DINOv2 candidates, 24 verified loops (5 chunk centres / 13 train / 6 held out).
+  The repeated-structure guard rejected every true wide-baseline living-room loop, so a
+  non-planar override was added. Measured planar fraction was 0.30–0.38 for true loops
+  and 0.79–0.98 for grille/inlay false positives. Match images were inspected.
+- No verifiable dining→living loop exists. An exhaustive scan of 178–214 s against
+  77–146 s found 0 epipolar inliers, and LoFTR indoor found no matches.
+- Method A accepted 3/5 loop edges (0↔2, 2↔3, 2↔4); all adjacent held-out checks still
+  pass after optimization. B from baseline: inlier reprojection 2.53→1.07 px.
+  Normalized held-out loop disagreement 0.0458→0.0413; sequential 0.0166→0.0107.
+  A alone and M did not improve the held-out metrics. Full table in
+  [LOOP_CLOSURE.md](LOOP_CLOSURE.md#coorg-results-26-10-26-2025-ist-a4000).
+- Square-walls diagnosis: frames 0–160 s lie within ±10° of the house axes, while
+  frames from 162 s sit at +31–35°. The 160.2→162.2 s transition has 407 feature
+  matches, so the turn is image-supported, and the prior does not override it.
+- Actual-PLY inspection (`inspection/topdown_comparison.png`, seven camera slices):
+  the arms are visually almost identical. The doubled 171 s wall, the dining geometry
+  crossing the TV wall and the 158 s pillar layers persist.
+- Checks: `uv run --no-sync pytest tests/reconstruction tests/loop_closure -q`
+  **60 passed**. Ruff check/format and `uv lock --check` pass. Real VGGT, DINOv2 and
+  ALIKED/LightGlue inference ran. No GUI viewer was opened.
 
 ### Coorg section alignment after inspection of the initial outputs
 
@@ -407,6 +718,13 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
   entrance/upper-wall layers and holes persist. Follow the checklist and visual
   acceptance criteria in [REFINEMENT.md](REFINEMENT.md); improved held-out metrics
   are insufficient for acceptance.
+- Coorg's dining wing (≈162–215 s) has no image-verifiable loop to earlier rooms, so its
+  ≈30° yaw offset and the resulting TV-wall interpenetration cannot be closed from this
+  capture. A recapture that walks back from the dining room into the living room is needed,
+  or the user can confirm whether that wing is genuinely angled.
+- Remaining wall layering is partly per-frame VGGT depth error on plain walls and
+  reflective/translucent regions; camera-only optimization cannot remove it.
+
 - Coorg's initial section-alignment benchmark is met, but residual within-section
   warping, endpoint pose/depth outliers and conflicting revisit measurements remain.
   A single similarity per section cannot remove these. Do not advance to observation
@@ -420,6 +738,12 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
   A complete joint reconstruction is available at 252 resolution; the implemented
   overlapping-section strategy now also supplies a complete 518-resolution export.
 - No preprocessing execution or dependency blockers remain for the supplied SDR videos.
+- The development server and actual refined VGGT files are inaccessible. Dependency
+  resolution/CUDA compilation, lint/tests, actual file integration, viewer operation,
+  memory/performance and real-capture splat quality remain unverified. No visual
+  inspection of splatting output has been performed. Resolve the lockfile on the
+  development server before using locked dependency workflows.
+- No execution or dependency blockers remain for the supplied SDR videos.
 - Per-frame blur classification is ambiguous for the labelled 49.5 s door at
   analysis resolution; the full pipeline uses context. Conservative self-similarity
   filtering can discard true loop links, as observed for one luggage pair.
@@ -434,3 +758,11 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
    video to review remaining registration and within-section errors.
 3. Await explicit user direction before multi-view observation fusion, surface
    generation or navigation work. Preserve frozen preprocessing and provenance.
+1. On the development server, resolve splatting dependencies and run the documented
+   lint, CPU and real-CUDA tests; record failures and actual versions.
+2. Map the actual refined VGGT output layout to the documented manifest. Train a
+   representative capture, inspect held-out previews and the viewer, and record
+   quality/memory findings before declaring this stage verified.
+3. Retain preprocessing follow-ups: review accepted revisit images, consider richer
+   blur evidence if needed, and integrate reconstruction through `load_result(output_dir)`
+   while preserving source/candidate provenance.
