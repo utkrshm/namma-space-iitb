@@ -1,5 +1,32 @@
 # Project plans
 
+## 11-11-26 16:49:26 IST — Reject premature geometric-fidelity follow-up
+
+- **Status:** Rejected at the user's request; supersedes the two local geometry/fusion plans below.
+- **Decision:** Retain only this plan record of the fixed-reference visibility, bounded local geometry and TSDF follow-up. Its supporting implementation and tests are not included in the committed repository; the local worktree changes remain uncommitted. This archival commit does not include the follow-up changes in `REFINEMENT.md`.
+- **Rejection rationale:** This was a flawed concept for Round 1: the pipeline was rushed into enforcing geometric fidelity when that was not required for the Round 1 submission. It introduced premature geometry correction and fusion work instead of serving the submission's actual scope. This is a rejection of the approach for that scope, not merely a request for more optimization.
+- **Recorded outcome:** The initial local-geometry run was invalidated by a double-applied reference correction. Corrected pose-only and joint results were subsequently rejected by the user; localized appearance or consistency metrics did not justify adopting the approach. Scale-only was not user-rated, and TSDF visual acceptance was pending in the historical record.
+- **Preservation boundary:** Earlier committed multi-view refinement code remains in history. The additional local-controls optimizer changes, visibility/geometry runner, fusion implementation and follow-up tests described by these plans are absent from this committed revision.
+
+## 26-10-26 15:45:22 IST — Controlled geometry and fusion experiments
+
+- **Status:** Historical plan; rejected by the 11-11-26 scope review above. Implementation and runs were pending when this entry was first recorded.
+- **Decision:** In this experimental `fix/recon-mv-refinement` worktree, conduct A: fixed dense-reference poses/depths with visibility/support diagnostics only (no optimization); B: bounded local pose-only, scale-only and joint arms, warm-started from reference geometry with inactive frames frozen; C: TSDF fusion comparing reference control and local-joint geometry under identical eligibility at two resolutions. Use fresh outputs `00_integration/`, `01_fixed_visibility/`, `02_local_geometry/` and `03_tsdf/` under the shared geometry experiment root. The preferred reference is `dense_links_v2/geometry_after.ply`; its single-layer dining wall and improved wall behind the person are promising localized gains, not whole-scene acceptance. `dense/point_cloud.ply` and `constrained_pose` (selected identity) are not preferred.
+- **Rationale and trade-offs:** Separate integration, fixed-geometry visibility, local correction and fusion effects. Do not force loops; preserve good entrance/dining geometry; compare identical source pixels and eligibility; do not claim metric ground truth. The 160–162 s raw decode/rotation/model pixels were verified correct, but selection/model conditioning remains a possible, unproven factor; do not claim established causation.
+- **Affected components:** Experimental geometry implementation/tests and catalog only in this worktree. Never edit the original checkout or other-agent code/config/docs. No GPU inference while another agent is using the GPU.
+- **Implementation steps:** Implement and test fixed-reference diagnostics, bounded local pose/scale/joint refinements, then reference-vs-candidate TSDF at two resolutions. Use fresh independent holdouts; record exact inputs/hashes, commands, changed variables, outputs and acceptance metrics. C follows B. A/B may run in parallel on CPU.
+- **Completion criteria:** All arms have reproducible real results, independent holdout gates, same-pixel comparisons, unchanged frozen inputs and explicit limitations. No candidate is called accepted solely from localized visual gain.
+
+## 26-10-26 18:08:11 IST — Use bounded UniformTSDF for local ROI fusion
+
+- **Status:** Historical plan; rejected by the 11-11-26 scope review above. At adoption, the real backend smoke test was reported and the full C comparison had not run.
+- **Evidence:** Open3D 0.20 `ScalableTSDFVolume` produced zero active voxels for a real uniform-plane probe across sampling strides 1/4, resolutions 8/16/32 and RGB8/NoColor. `UniformTSDFVolume` integrated the same real RGB-D input, producing 21,504 active points. The saved probe is `outputs/coorg_bnb/geometry_experiments_20261026/tsdf_smoke_debug/tsdf_backend_probe/probe.json`. The analytic-corner test now checks mesh world coordinates.
+- **Decision:** For C use the genuine `UniformTSDFVolume` backend in bounded local cubes of resolution 128 and 192, over a fixed-reference ROI covering active source intervals 90–120 s and 155–176 s. Geometry remains in arbitrary scene units; use a four-voxel truncation distance. Apply explicit q25 eligibility identically to reference-control and local-joint inputs; do not clamp far depth. Save outside-ROI unfused context separately. Describe the backend as bounded UniformTSDF, not as a successful/complete `ScalableTSDFVolume` implementation or whole-scene fusion result.
+- **Rationale and trade-offs:** The scalable backend did not integrate even controlled real plane evidence in this environment, while UniformTSDF integrated the same data. Bounded local ROIs permit a real TSDF experiment without pretending scalable whole-scene fusion works. Keep fusion separate from geometry correction and compare equal eligible evidence.
+- **Affected components:** C-arm implementation/tests and catalog under the shared geometry experiment root; no original input or other-agent checkout changes.
+- **Implementation steps:** Confirm analytic corner world-coordinate behavior; integrate reference control and B local-joint inputs at both resolutions with identical eligibility; save ROI and outside context distinctly; report actual meshes, support and holdout metrics.
+- **Completion criteria:** Both resolutions export real outputs for both conditions, eligibility/provenance match, analytic mesh-coordinate test passes, and limitations plus independent holdout outcomes are reported. No metric-ground-truth claim.
+
 Record substantive decisions and their implementation steps here before execution. Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Latest entries get recoreded first, stale entries come later.
 
 ## Entry format
