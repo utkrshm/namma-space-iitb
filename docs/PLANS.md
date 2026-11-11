@@ -53,6 +53,26 @@ Record substantive decisions and their implementation steps here before executio
   plane); stepped views show the reflection moving; mirror check matches the hand labels.
   Also A/B the existing off-by-default options: floor reflector + carving, bilateral
   grid, free-space check (transients).
+- **Results so far (11-11 21:50, vyas_room_r2, 10k steps, same cameras and held-out
+  views; run-to-run noise ≈ ±0.1 dB mean, ±2 dB on single frames):**
+
+  | arm | held-out PSNR | mirror pixels at the mirror / behind it |
+  |---|---|---|
+  | current default | 22.87 | 33% / 56% |
+  | carving, first version | 22.95 | 46% / 44% |
+  | carving, fixed protection (`0fbe5ce`) | 22.82 | wardrobe 68% / 0%, dressing 80% / 0% |
+  | MVSAnywhere depth + fixed carving | **23.16** | dressing 76% / 0%, wardrobe 33% / 1% |
+  | carving + floor reflector | 22.52 | floor turns to smear: keep off |
+
+  - First version: a door mirror whose plane cuts the room put 135 of 344 cameras
+    "behind" it; their frusta protected the room seen through every mirror. Fixed: far
+    cameras count per plane and only where their rendered depth shows the Gaussian.
+  - The mirror check's one label flip (a vyas_room "windowpane" → mirror, 0.48) is
+    wrong: frames 00221–00242 show a window. Its plane, fitted from monocular depth,
+    is 57° off the wall, so carving behind it removes real room content. With
+    MVSAnywhere depth the same frames join the window's plane (match −0.01). SfM
+    support around the plane separates the two only weakly (3% vs 7–10%); not used.
+  - Direction: MVSAnywhere depth + fixed carving as the default once new_home confirms.
 
 ## 04-11-26 05:39:03 IST — spacegen: no close-ups in look-arounds or at the ends of the walk
 
