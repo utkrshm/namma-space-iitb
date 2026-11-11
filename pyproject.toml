@@ -20,8 +20,51 @@ packages = ["src"]
 
 [project.scripts]
 namma-preprocess = "src.preprocessing.cli:main"
+namma-reconstruct = "src.reconstruction.cli:main"
+namma-loop-closure = "src.loop_closure.cli:main"
+namma-sfm = "src.sfm.cli:main"
+namma-splat = "src.splatting.cli:main"
+namma-sfm-splat = "src.splatting.sfm_cli:main"
+namma-render-splat = "src.rendering.cli:main"
+namma-view-splat = "src.splatting.viewer:main"
 
 [project.optional-dependencies]
+splatting = [
+    "gsplat==1.5.3",
+    "torch>=2.4,<3",
+    "scipy>=1.14,<2",
+    "plyfile>=1.1,<2",
+]
+splatting-viewer = [
+    "namma-space-iitb[splatting]",
+    "viser>=1.0,<2",
+]
+alignment = [
+    "scipy>=1.14",
+]
+floor = [
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
+    "transformers>=5.20.2",
+]
+reconstruction = [
+    "einops>=0.8",
+    "huggingface-hub>=0.34",
+    "pillow>=10",
+    "safetensors>=0.5",
+    "torch>=2.14.1",
+]
+viewer = [
+    "open3d>=0.19",
+]
+sfm = [
+    "pycolmap>=3.12",
+    "lightglue",
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
+    "transformers>=5.20.2",
+    "scipy>=1.14",
+]
 revisits = [
     "lightglue",
     "torch>=2.14.1",
@@ -31,12 +74,20 @@ revisits = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["cuda: real gsplat rendering/training tests requiring CUDA on the development server"]
 
 [tool.ruff]
 line-length = 100
 
 [tool.uv.sources]
 lightglue = { git = "https://github.com/cvg/LightGlue" }
+torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [dependency-groups]
 dev = [
