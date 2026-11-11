@@ -1,0 +1,21 @@
+# Explicit continuation of configs/coorg_splatting.toml; only total steps differ.
+[data]
+max_image_side = 518
+cache_frames = 161
+holdout_every = 8
+min_consistent_views = 0
+
+[initialization]
+points_per_frame = 40000
+max_points = 1000000
+candidate_multiplier = 5
+voxel_fraction = 0.0003
+
+[training]
+steps = 60000
+checkpoint_every = 5000
+evaluate_every = 10000
+log_every = 500
+
+[refinement]
+max_gaussians = 1500000
