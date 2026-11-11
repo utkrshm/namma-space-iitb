@@ -20,7 +20,12 @@ packages = ["src"]
 
 [project.scripts]
 namma-preprocess = "src.preprocessing.cli:main"
+namma-reconstruct = "src.reconstruction.cli:main"
+namma-refine = "src.refinement.cli:main"
+namma-loop-closure = "src.loop_closure.cli:main"
+namma-sfm = "src.sfm.cli:main"
 namma-splat = "src.splatting.cli:main"
+namma-sfm-splat = "src.splatting.sfm_cli:main"
 namma-render-splat = "src.rendering.cli:main"
 namma-view-splat = "src.splatting.viewer:main"
 
@@ -40,11 +45,40 @@ splatting-server = [
     "namma-space-iitb[splatting-viewer]",
     "torch==2.5.1+cu121",
 ]
+alignment = [
+    "scipy>=1.14",
+]
+floor = [
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
+    "transformers>=5.20.2",
+]
+reconstruction = [
+    "einops>=0.8",
+    "huggingface-hub>=0.34",
+    "pillow>=10",
+    "safetensors>=0.5",
+    "torch>=2.14.1",
+]
+viewer = [
+    "open3d>=0.19",
+]
+sfm = [
+    "pycolmap>=3.12",
+    "lightglue",
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
+    "transformers>=5.20.2",
+    "scipy>=1.14",
+]
 revisits = [
     "lightglue",
     "torch>=2.14.1",
     "torchvision>=0.29.1",
     "transformers>=5.20.2",
+]
+refinement = [
+    "kornia>=0.8",
 ]
 
 [tool.pytest.ini_options]
