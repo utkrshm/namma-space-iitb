@@ -15,6 +15,228 @@ provides the differentiable renderer used by training, offline export and viewin
 now pass on the RTX A4000. The two selected actual-capture runs are recorded in
 [STATE.md](STATE.md). The implementation was originally authored without runtime access.
 
+## Splatting from dense SfM cameras (`train_sfm_splat.py`) — verified on Coorg
+
+The recommended path for photoreal output. It uses the full-resolution cameras of
+[`src/sfm`](SFM.md) instead of the 161 VGGT views at 294×518. The trainer is
+`src/splatting/sfm_training.py`; it writes the same `scene.ply` + sidecar as the trainer
+below, so `view_gaussian_splat.py` and `render_gaussian_splat.py` work unchanged.
+
+```sh
+export TORCH_EXTENSIONS_DIR=$HOME/.cache/torch_extensions_namma
+export CUDA_HOME=$PWD/outputs/runtime/cuda-12.1 TORCH_CUDA_ARCH_LIST=8.6
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+
+# One model for the whole capture.
+uv run --no-sync python train_sfm_splat.py outputs/coorg_bnb/sfm_loops2 \
+  --config configs/coorg_sfm_splat_v6b.toml --output outputs/coorg_bnb/splat_runs/full
+
+# Or blocks of one SfM model, merged by nearest-camera ownership.
+for b in A_entrance B_living C_dining; do
+  uv run --no-sync python train_sfm_splat.py outputs/coorg_bnb/sfm_loops2 \
+    --config configs/coorg_blocks/$b.toml --output outputs/coorg_bnb/splat_runs/blocks/$b
+done
+uv run --no-sync python merge_splat_blocks.py outputs/coorg_bnb/sfm_loops2 \
+  outputs/coorg_bnb/splat_runs/blocks/{A_entrance,B_living,C_dining} \
+  --output-dir outputs/coorg_bnb/splat_runs/blocks/merged
+
+# Diagnose where a splat fails (per 10 s of video, worst frames, Gaussian statistics).
+uv run --no-sync python diagnose_splat.py <run>/checkpoint.pt outputs/coorg_bnb/sfm_loops2
+# Web export: drop Gaussians below 0.02 opacity; writes scene.splat and scene_pruned.ply.
+uv run --no-sync python export_web_splat.py <run>/scene.ply --output-dir <run>/web \
+  --sfm-dir outputs/coorg_bnb/sfm_loops2
+```
+
+Start GPU jobs at least a minute apart. Two processes that compile gsplat's CUDA
+extension at the same moment corrupt ninja's dependency log, and every later process
+then fails with `Error building extension 'gsplat_cuda'`. In that case, point
+`TORCH_EXTENSIONS_DIR` at a fresh directory.
+
+### What the trainer does
+
+- **Seeds:** SfM points. Each starting Gaussian's scale is the mean distance to its
+  3 nearest neighbours.
+- **Densification:** gsplat's MCMC strategy, with opacity and scale regularization. MCMC's
+  position noise is `lr × covariance`, which has units of length³, and gsplat assumes a
+  world of radius ≈ 1. The trainer divides the noise learning rate by the scene radius
+  squared; otherwise it is about 40–120× too strong on an unnormalized scene.
+- **Size limits:**
+  - Gaussian extents are clamped to 10% of the scene extent.
+  - On refinement steps, Gaussians whose screen radius exceeds 15% of the image (and
+    64 px) are handed to MCMC relocation. This is 3DGS's screen-size pruning; it stops
+    near-camera floaters.
+- **Per-image corrections:**
+  - A pose increment (6D rotation + translation, lr 1e-5) for each image.
+  - An affine colour transform for each image, for exposure and white balance. The
+    transforms are kept zero-mean, so the canonical colours that viewers render equal the
+    average exposure.
+- **Schedule:** coarse-to-fine resolution (×4 → ×2 → ×1 at steps 0/2000/6000), 30k steps.
+- **Held-out views:** every 8th geometry frame of the whole capture, the same 20 frames
+  as the VGGT trainer below, even inside a `time_range_s` block. Each view is reported
+  three ways: raw PSNR, colour-fitted PSNR (`psnr_cc_db`), and PSNR on the 518 grid.
+- **Resuming:** `--resume` continues from `checkpoint.pt` (Adam moments restart).
+
+### Coorg findings (28 Oct 2026, A4000)
+
+Held-out frames are utkarsh's 20 validation frames. The table's PSNR columns are on the
+518 grid, the grid the VGGT splat was evaluated on.
+
+| Model | Raw PSNR | Colour-corrected PSNR | SSIM |
+| --- | ---: | ---: | ---: |
+| VGGT splat (`section_alignment_60k`, 161 views at 294×518) | 17.07 | – | 0.59 |
+| SfM splat, quarter resolution, 5k steps (cameras: sequential or loops) | 21.8–22.1 | 24.6–25.0 | 0.84–0.85 |
+| SfM splat, full house, full resolution, 1.6M Gaussians (`full_loops_v2`) | 19.3 | 22.4 | 0.80 |
+| + loop-gated cameras and screen-size pruning (`full_loops2_v6b`) | 19.5 | 22.3 | 0.80 |
+| Blocks merged by nearest camera | – | 20.6* | – |
+| Blocks merged by visibility (`blocks/merged_vis`) | – | 24.4* | – |
+| Blocks merged by visibility + 6k-step joint fine-tune (`blocks/merged_finetune`) | 24.6 | 28.3 | 0.91 |
+| + second 10k-step joint fine-tune (`blocks/merged_finetune2`) | 25.5 | 29.0 | 0.91 |
+| + 8 frames/s (PnP-registered, `densify_sfm.py`) + depth prior 0.05 (`blocks/merged_dense8_depth`) | 25.6 | 28.3 | 0.91 |
+| **Moved onto OPENCV-lens cameras (`transfer_splat.py`) + 12k + 8k-step fine-tunes (`opencv/finetune_2`, final)** | **26.3** | **28.6** | **0.90** |
+
+\* Colour-corrected PSNR at half resolution (v6b scores 21.8 on that measure).
+
+The final model is `outputs/coorg_bnb/splat_runs/opencv/finetune_2` (29 Oct 2026).
+
+- *Cameras:* the OPENCV lens model removes most of the entrance floor step of the
+  single-coefficient solve (see [SFM.md](SFM.md#lens-model-opencv-removes-most-of-the-entrance-floor-step-29-oct-2026)).
+- *How it was trained:* the previous final model was moved onto these cameras by
+  point-based local similarities, then fine-tuned for 12k steps (position lr 1.6e-4) and
+  8k steps (4e-5) with the depth prior (`configs/coorg_opencv/`).
+- *Full resolution:* 25.39 dB raw / 27.37 dB colour-corrected, SSIM 0.904 (previous final
+  24.71 / 27.04, 0.907). Off-path floaters 2.48% (2.33%).
+- *Per view* (colour-corrected, half resolution): 12 of 20 views improve, worst 20.3 →
+  21.2 dB, five weakest 23.4 → 24.7 dB. Four strong views lose 1–1.5 dB.
+- *Pruned export:* 491k Gaussians, PSNR unchanged.
+
+The previous final model, `outputs/coorg_bnb/splat_runs/blocks/merged_dense8_depth`. At full
+resolution it scores 24.71 dB raw / 27.04 dB colour-corrected, SSIM 0.91. That is +0.08 raw and
+−0.5 colour-corrected against `merged_finetune2`. Its worst held-out view improves from 13.7 to 19.5 dB, and
+off-path floaters drop from 2.65% to 2.40% of pixels. Dense frames alone gave 24.85 / 27.50 dB with more
+floaters (3.70%); the depth prior alone gave 24.24 / 27.13 dB. It has 4.04M
+Gaussians; the web export keeps those with opacity ≥ 0.02. The blocks are entrance
+0–74.5 s, living room 74.5–180 s and dining 180–216 s (`configs/coorg_blocks/`); each
+block alone scores 25.8–29.3 dB colour-corrected on its own held-out frames.
+
+The table covers the same 20 held-out frames for every model. The remaining weak views
+are a floater at the left edge of the 50 s door view and a soft shelf at 200 s. These
+two views (113 s and 200 s) score about the same as or below the VGGT splat; the other
+18 are far better (`outputs/coorg_bnb/final/heldout_*.jpg`).
+
+Lessons from the failed runs:
+
+- **Loop closure is required.** Sequential-only cameras misalign every return to the
+  living room. At full resolution that collapses the fit (train PSNR 17 → 13 dB).
+- **MCMC noise must be normalized.** See *What the trainer does* above; without it,
+  Gaussians grew to a median of 2.2 units (in a ≈10-unit house) at 2% opacity.
+- **Budgets above about 1.6M were unstable for the whole house** (2.5M and 4M runs). They
+  filled with near-camera fog: depth ≈ 0.11 units in front of every camera, Gaussians at
+  the size cap with opacity ≈ 0.005. Memory then blew up in tile intersection.
+- **One model for the whole house is capacity-limited.** The 74.5–180 s block alone
+  reached 21.2 dB raw / 27.8 dB colour-corrected on its 9 held-out views; that motivated
+  block training.
+- **Merge by visibility, then fine-tune jointly.** A walk passes through rooms in several
+  time windows. Nearest-camera ownership therefore gave rooms to blocks that only walked
+  past them (20.6 dB). Ownership by Σ 1/depth² over each block's cameras fixed that
+  (24.4 dB). A short joint fine-tune without densification removed the floaters that
+  one block left in another's views.
+- **Dropping motion-blurred training frames did not help** (`data.min_relative_sharpness = 0.7`,
+  54/907 frames, `joint_finetune_3.toml`): 24.65 / 27.48 dB, SSIM 0.90, against
+  24.63 / 27.56 / 0.91 for the final model. The 200 s view stays at 13.6 dB; its held-out
+  reference frame is itself flagged `suspected_blur` (sharpness 91). The remaining weak
+  spots (200 s shelf, 72–80 s blank ceiling) are capture limits: recapture those passes
+  more slowly. Photometric training cannot add texture or sharpness that the video lacks.
+- **Bigger per-block budgets did not help** (`configs/coorg_blocks_v2`). Own-frame held-out
+  PSNR, raw / colour-corrected:
+
+  | Block | Before | After | Result |
+  | --- | --- | --- | --- |
+  | Entrance (1.6M → 2.4M) | 24.08 / 29.34 dB | 23.26 / 28.82 dB | worse |
+  | Living room (1.6M → 2.4M) | 21.65 / 26.45 dB | 21.50 / 25.59 dB | worse |
+  | Dining (1.0M → 1.6M) | 21.18 / 25.81 dB | 21.31 / 26.00 dB | slightly better |
+
+  Capacity is not the limit; extra Gaussians mostly add floaters.
+- **Monocular depth prior is a trade-off** (`compute_mono_depth.py`, then
+  `training.depth_prior_weight`; `joint_finetune_depth*.toml`).
+  - *Held-out views near the path:* weight 0.05 gives 24.24 / 27.13 dB and weight 0.02
+    gives 24.11 / 27.27 dB, against 24.63 / 27.56 for the final model.
+  - *Away from the path:* views offset 0.3 units sideways have fewer near-camera floaters.
+    The share of pixels with depth < 0.25 drops 2.65% → 2.35% overall, and 5.1 → 2.5% at
+    160–200 s. The blank-ceiling beams come out straight
+    (`outputs/coorg_bnb/final/ceiling_novel_view_compare.jpg`).
+  - *Entrance:* the proxy rises 4.4 → 7.2% at the entrance. There the camera looks down at
+    nearby floor, so the proxy partly counts real surfaces.
+  - The final model stays the no-prior one. Use the prior when free roaming far from the
+    capture path matters more than accuracy near it.
+- **Fly-through video:** `render_flythrough.py <scene.ply> <sfm_dir> --output x.mp4`
+  follows the capture path, with smoothed centres and slerped rotations.
+- **Whole-model tour video:** `render_tour.py <scene.ply> <run_dir> --output tour.mp4`
+  (`src/splatting/tour.py`, H.264 through PyAV) shows the model from outside as well as
+  along the path. It has five parts:
+  1. A top-down build-up: each Gaussian appears when a capture camera first sees it.
+  2. A 360° orbit with the ceiling cut away.
+  3. An arc above each room.
+  4. A look-around inside each room (`look_around`): standing at eye level and turning
+     on the spot, in a 75° landscape view of the full model.
+  5. An eye-level walkthrough beside the plan, with the current position marked.
+
+  The look-around only turns through directions the phone filmed from nearby:
+  - *Where it stands:* the capture position whose surroundings (within 0.5 camera heights)
+    were filmed over the longest unbroken arc of headings, with at least 5 frames per
+    10° bin. A large room gets a second standing point at least 1.5 camera heights away
+    if it also offers 90° or more.
+  - *How it moves:* the eye sways to where the phone stood when it looked each way. The
+    tilt follows the phone's own tilt, kept between 35° down and level. An arc is turned
+    out and back with easing; Gaussians within 0.2 camera heights of the lens are
+    skipped.
+  - *Why:* a level view from the middle of a room shows directions nobody filmed from
+    there: smeared walls and dark gaps under the ceiling. The phone, held at chest
+    height, mostly looked 20–35° down.
+
+  Every view is rendered at 1.5× size and area-averaged (`supersample`), which removes the
+  frame-to-frame shimmer of the floor inlay and window grilles.
+
+  The cut-away views take "up" from a plane fitted to the camera centres.
+  - *Floor:* measured locally on a plan grid (`local_floor`), so a floor that is not one
+    plane in the reconstruction is kept. The first tour had one global floor height, and
+    it cut away the entrance (the black hole at 1:09).
+  - *Hidden Gaussians:* those more than 1.25 camera heights above the local floor;
+    reflections in glossy marble, more than 0.05 camera heights below it; those far from
+    the path; huge, faint or needle-shaped ones; and isolated floaters (8th neighbour
+    beyond 0.06 camera heights).
+  - The walkthrough renders the full model.
+- **Moving a splat onto re-solved cameras:**
+  `transfer_splat.py <scene.ply> <old sparse/0> <new sparse/0> --output moved.ply`
+  (`src/splatting/transfer.py`).
+  - *How:* 3D points that share a keypoint in both solves give correspondences. A robust
+    local similarity is fitted around each one (32 neighbours, refitted without
+    outliers). Each Gaussian blends its 4 nearest similarities; covariances are mapped
+    too.
+  - *Then:* a short fine-tune on the new cameras replaces retraining from scratch.
+  - *Coorg* (`sfm_loops2` → `sfm_opencv`): held-out points land within 0.16% of the scene
+    radius (median), 1.4% at p90.
+- **Free-viewpoint terms (30 Oct, not adopted)** (`configs/coorg_solid/`).
+  - *Options:* the trainer has two new options. `training.random_background`
+    composites each render over a random colour, so see-through regions cost loss.
+    `training.flatten_regularization` adds the mean smallest/largest scale ratio, which
+    flattens Gaussians into discs. On the synthetic wall test they raise held-out
+    coverage from 0.89 to 0.97, and the median thinness falls from 0.16 to 0.03.
+  - *Coorg result:* an 8k-step fine-tune of `opencv/finetune_2` with both options and a
+    depth prior of 0.2 (`solid.toml`) scores 25.46 / 27.22 dB, SSIM 0.90 (against
+    25.39 / 27.37). It is better on only 7 of 20 held-out views, and in-room views barely
+    change. The smeared walls are visible Gaussians in the wrong place, and a fine-tune
+    cannot move them far.
+  - *Hidden Gaussians:* `prune_invisible.py` measures each Gaussian's largest blending
+    weight in any training view. 88% of the final model's 4.04M Gaussians cover less
+    than 1 px in every view. Removing them leaves all renders unchanged.
+  - *Regrowing:* MCMC regrowth from the 451k visible Gaussians (`regrow.toml`) lost
+    2–3 dB at the same training frames within 4k steps, with or without either new
+    term. Relocating the 3.5M dead Gaussians in one step instead made gsplat's
+    relocation NaN; the trainer now stops on a non-finite loss.
+- **Pruning is free.** Removing Gaussians below 0.02 opacity drops 69% of them with no
+  held-out change. The view-independent `.splat` costs about 2.6 dB against the full-SH
+  PLY.
+
 ## Preparing the development server
 
 Use Python 3.11 or later, a CUDA-capable NVIDIA GPU, and compatible PyTorch,

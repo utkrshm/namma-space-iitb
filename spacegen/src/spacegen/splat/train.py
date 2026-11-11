@@ -1,0 +1,997 @@
+"""Train one Gaussian splat on solved cameras.
+
+Input: a `spacegen.sfm.Solution` (undistorted cameras + images + SfM points) and,
+optionally, monocular depth (``<out>/depth``).
+
+Output (``<out>/splat/`` or a block directory):
+    scene.ply (+ scene.json)   standard 3DGS PLY, SfM world coordinates
+    cameras.json               cameras with refined poses (train) or as solved (held out)
+    checkpoint.pt              parameters, per-image corrections, step
+    training.jsonl             loss, PSNR, Gaussian count, speed, GPU memory
+    metrics.json               held-out PSNR / SSIM / LPIPS (+ colour-corrected PSNR)
+
+What the trainer does, and why:
+- **MCMC densification** (Kheradmand et al. 2024) with a fixed Gaussian budget. Its noise
+  is lr × covariance in world units, so it is divided by radius². Coorg's radius of about 11
+  otherwise made it about 120× too strong, and the scene fogged.
+- **Screen-size pruning:** a Gaussian covering more than 15% of the image is relocated. It
+  stops near-camera floaters and out-of-memory errors in tile intersection.
+- **Per-image pose and colour (affine) corrections.** Phones auto-expose and white-balance
+  every frame; without this the splat bakes exposure changes into the scene as fog.
+- **Depth and normal priors:** L1 against monocular inverse depth fitted to the SfM
+  points (`spacegen.depth.align_depth_maps`), and agreement of normals, weighted towards
+  textureless pixels. A scale-free patch Pearson correlation, the earlier prior, cannot
+  see a blob uniformly in front of a wall patch. Faded to zero at mid-training, it left
+  blank walls bumpy and smeared off the filmed path (vyas-room). The weight now decays
+  exponentially over the whole run.
+- **Clipped pixels:** where the capture is saturated (blown-out windows), a brighter
+  render is not penalized, so windows do not pull their surroundings into a grey haze.
+- **Hard views:** 30% of the steps train a view drawn by its last error squared. A door
+  leaf filmed in 3 of 344 frames otherwise got 1% of the steps and never filled in.
+- **Anti-aliased rasterization** (Mip-Splatting's 2D filter in gsplat): no shimmering when
+  the tour zooms out or the viewer moves away.
+
+Held-out views never contribute gradients. They are scored with identity colour
+correction (standard PSNR) and with a fitted affine colour map (``psnr_cc``), because
+exposure belongs to the capture, not the scene.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from ..config import SplatConfig
+from ..contracts import Camera
+from ..depth import depth_normals, near_inverse_depth, pearson_loss, read_rgb
+from .model import SH_C0, GaussianModel, load_ply, render, save_ply, write_json
+
+
+def ssim(prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """Mean SSIM of [H,W,3] images, 11×11 Gaussian window (separable)."""
+    x, y = prediction.permute(2, 0, 1)[None], target.permute(2, 0, 1)[None]
+    axis = torch.arange(11, dtype=x.dtype, device=x.device) - 5
+    kernel = torch.exp(-(axis**2) / (2 * 1.5**2))
+    kernel = kernel / kernel.sum()
+    horizontal = kernel.view(1, 1, 1, 11).expand(3, 1, 1, 11)
+    vertical = kernel.view(1, 1, 11, 1).expand(3, 1, 11, 1)
+
+    def blur(value):
+        return F.conv2d(F.conv2d(value, horizontal, groups=3), vertical, groups=3)
+
+    mean_x, mean_y = blur(x), blur(y)
+    var_x = blur(x * x) - mean_x.square()
+    var_y = blur(y * y) - mean_y.square()
+    covariance = blur(x * y) - mean_x * mean_y
+    numerator = (2 * mean_x * mean_y + 0.01**2) * (2 * covariance + 0.03**2)
+    denominator = (mean_x.square() + mean_y.square() + 0.01**2) * (var_x + var_y + 0.03**2)
+    return (numerator / denominator).mean()
+
+
+def psnr(a: torch.Tensor, b: torch.Tensor) -> float:
+    return float(-10 * torch.log10((a - b).square().mean().clamp_min(1e-12)))
+
+
+def rotation_6d(value: torch.Tensor) -> torch.Tensor:
+    a, b = value[..., :3], value[..., 3:]
+    x = F.normalize(a, dim=-1)
+    y = F.normalize(b - (x * b).sum(-1, keepdim=True) * x, dim=-1)
+    return torch.stack((x, y, torch.cross(x, y, dim=-1)), dim=-1)
+
+
+class Corrections(torch.nn.Module):
+    """Per-image pose increment (camera frame) and colour map, both starting at identity.
+
+    The colour map is one affine map per image (``colour`` [N,12]: 3×3 matrix and offset,
+    as residuals from identity), or with ``grid`` = (depth, height, width) a bilateral
+    grid of such maps per image (``grid`` [N,12,D,H,W]; Chen et al. 2007, as used for
+    radiance fields by Wang et al. 2024): the map depends on pixel position and
+    brightness, so it absorbs a phone's local tone mapping and vignetting, which one
+    affine map per image cannot, and which the splat would otherwise bake into its
+    colours as blotches.
+    """
+
+    def __init__(self, count: int, grid: tuple[int, int, int] | None = None):
+        super().__init__()
+        self.pose = torch.nn.Parameter(torch.zeros(count, 9))
+        self.colour = torch.nn.Parameter(torch.zeros(count, 12))
+        self.grid = torch.nn.Parameter(torch.zeros(count, 12, *grid)) if grid else None
+        self.register_buffer("identity", torch.tensor([1.0, 0, 0, 0, 1, 0]))
+
+    @classmethod
+    def for_state(cls, state: dict) -> Corrections:
+        """Empty corrections shaped like a saved ``state_dict``."""
+        grid = state.get("grid")
+        return cls(len(state["pose"]), tuple(grid.shape[2:]) if grid is not None else None)
+
+    @property
+    def colour_parameter(self) -> torch.nn.Parameter:
+        return self.grid if self.grid is not None else self.colour
+
+    def camera_to_world(self, index: int, base: torch.Tensor) -> torch.Tensor:
+        delta = torch.eye(4, device=base.device)
+        delta[:3, :3] = rotation_6d(self.pose[index, :6] + self.identity)
+        delta[:3, 3] = self.pose[index, 6:]
+        return base @ delta
+
+    def apply_colour(self, index: int, rgb: torch.Tensor) -> torch.Tensor:
+        if self.grid is None:
+            matrix = torch.eye(3, device=rgb.device) + self.colour[index, :9].view(3, 3)
+            return rgb @ matrix.T + self.colour[index, 9:]
+        return bilateral_slice(self.grid[index], rgb)
+
+    def colour_penalty(self, index: int, tv_weight: float) -> torch.Tensor:
+        """L2 of the residual map, plus for grids ``tv_weight`` × total variation."""
+        if self.grid is None:
+            return self.colour[index].square().sum()
+        cell = self.grid[index]
+        variation = sum(cell.diff(dim=d).square().mean() for d in (1, 2, 3))
+        return cell.square().mean() + tv_weight * variation
+
+    @torch.no_grad()
+    def centre(self, train: torch.Tensor) -> None:
+        """Zero-mean colour maps over the training images: a shared offset in every map is
+        the same as a change of the Gaussians' colours, so this pins the canonical colours
+        to the average training exposure, which viewers and held-out views render."""
+        parameter = self.colour_parameter
+        parameter[train] -= parameter[train].mean(0)
+
+
+def bilateral_slice(residual: torch.Tensor, rgb: torch.Tensor) -> torch.Tensor:
+    """``rgb`` [H,W,3] through the bilateral grid ``residual`` [12,D,H',W'] of affine maps
+    (residuals from identity), indexed by pixel position and grey level (trilinear)."""
+    height, width = rgb.shape[:2]
+    grey = (rgb.detach() @ rgb.new_tensor([0.299, 0.587, 0.114])).clamp(0, 1) * 2 - 1
+    ys, xs = torch.meshgrid(
+        torch.linspace(-1, 1, height, device=rgb.device),
+        torch.linspace(-1, 1, width, device=rgb.device),
+        indexing="ij",
+    )
+    # grid_sample's last axis is (x, y, z) = (width, height, depth) of the grid.
+    where = torch.stack((xs, ys, grey), -1)[None, None]  # [1,1,H,W,3]
+    maps = F.grid_sample(residual[None], where, align_corners=True)[0, :, 0]  # [12,H,W]
+    matrix = maps[:9].reshape(3, 3, height, width)
+    return rgb + torch.einsum("ijhw,hwj->hwi", matrix, rgb) + maps[9:].permute(1, 2, 0)
+
+
+def fit_colour(rendered: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """Least-squares affine colour map rendered → target, applied to ``rendered``."""
+    x = torch.cat((rendered.reshape(-1, 3), torch.ones_like(rendered[..., :1]).reshape(-1, 1)), 1)
+    y = target.reshape(-1, 3)
+    gram = (x.T @ x).double() + 1e-6 * torch.eye(4, device=x.device, dtype=torch.float64)
+    solution = torch.linalg.solve(gram, (x.T @ y).double()).float()
+    return (x @ solution).reshape(rendered.shape).clamp(0, 1)
+
+
+def patch_pearson(depth: torch.Tensor, prior: torch.Tensor, valid: torch.Tensor, grid: int = 4):
+    """Mean of global and per-patch Pearson losses (local shape matters more than global)."""
+    height, width = prior.shape
+    losses = [pearson_loss(depth, prior, valid)]
+    for row in range(grid):
+        for column in range(grid):
+            rows = slice(row * height // grid, (row + 1) * height // grid)
+            columns = slice(column * width // grid, (column + 1) * width // grid)
+            if valid[rows, columns].sum() > 64:
+                losses.append(
+                    pearson_loss(depth[rows, columns], prior[rows, columns], valid[rows, columns])
+                )
+    return torch.stack(losses).mean()
+
+
+class Images:
+    """uint8 RGB per (image, downscale) in pinned CPU memory, loaded in parallel."""
+
+    def __init__(
+        self, paths: list[Path], long_side: int, levels: set[int], workers: int = 16, indices=None
+    ):
+        # Only ``indices`` (default: all) are loaded; a block uses a few hundred of a
+        # capture's images, and pinned memory adds to the pressure systemd-oomd watches.
+        self.images: dict[tuple[int, int], torch.Tensor] = {}
+        chosen = range(len(paths)) if indices is None else sorted(set(indices))
+        jobs = [(i, level) for level in sorted(levels) for i in chosen]
+        with ThreadPoolExecutor(workers) as pool:
+            loaded = pool.map(lambda job: read_rgb(paths[job[0]], long_side, job[1]), jobs)
+            pin = torch.cuda.is_available()  # pinned memory needs CUDA
+            for job, image in zip(jobs, loaded, strict=True):
+                tensor = torch.from_numpy(image)
+                self.images[job] = tensor.pin_memory() if pin else tensor
+
+    def get(self, index: int, level: int, device) -> torch.Tensor:
+        return self.images[index, level].to(device, non_blocking=True).float().div_(255)
+
+
+class Priors:
+    """Depth priors per image, loaded lazily.
+
+    ``get`` returns ``(mono, metric, measured, planar)``:
+    - ``mono``: the relative monocular inverse depth;
+    - ``metric``: inverse depth in SfM units, or None. It is the fitted monocular depth
+      (``a · mono + b`` from ``alignment.json``; nearer than the image's SfM points, the
+      scaled metric depth, `spacegen.depth.near_inverse_depth`), replaced by the multi-view
+      stereo depth (``mvs/<stem>.npy``) wherever that exists, then by the wall, floor and
+      ceiling planes (``planar/<stem>.npz``, `spacegen.planar`) where those exist. Without
+      a fit, only MVS pixels have a value and the rest are 0;
+    - ``measured``: a bool mask of the MVS pixels, or None;
+    - ``planar``: a bool mask of the plane pixels, or None.
+
+    With ``masks`` (`spacegen.transients.TransientMasks`), flagged pixels have no target.
+    """
+
+    def __init__(self, folder: Path, paths: list[Path], planar: bool = False, masks=None):
+        self.masks = masks
+        self.paths = [Path(folder) / (p.stem + ".npy") for p in paths]
+        self.mvs_paths = [Path(folder) / "mvs" / (p.stem + ".npy") for p in paths]
+        self.metric_paths = [Path(folder) / "metric" / (p.stem + ".npy") for p in paths]
+        self.planar_paths = [
+            Path(folder) / "planar" / (p.stem + ".npz") if planar else None for p in paths
+        ]
+        fits_path = Path(folder) / "alignment.json"
+        fits = json.loads(fits_path.read_text()) if fits_path.exists() else {}
+        self.fits = [fits.get(p.stem) for p in paths]
+        scales_path = Path(folder) / "metric" / "scale.json"
+        scales = json.loads(scales_path.read_text()) if scales_path.exists() else {}
+        self.scales = [scales.get(p.stem) for p in paths]
+        self.cache: dict[int, tuple] = {}
+
+    def get(self, index: int, device):
+        if index not in self.cache:
+            if not self.paths[index].exists():
+                return None
+            loaded = [np.load(self.paths[index])]
+            for path in (self.mvs_paths[index], self.metric_paths[index]):
+                loaded.append(np.load(path) if path.exists() else None)
+            plane_path = self.planar_paths[index]
+            if plane_path is not None and plane_path.exists():
+                with np.load(plane_path) as planes:
+                    loaded.append(np.where(planes["planar"], planes["inverse"], 0.0))
+            else:
+                loaded.append(None)
+            self.cache[index] = tuple(
+                None if v is None else torch.from_numpy(v.astype(np.float32)) for v in loaded
+            )
+        mono, mvs_depth, metres, plane_inverse = (
+            None if v is None else v.to(device, non_blocking=True) for v in self.cache[index]
+        )
+        fit = self.fits[index]
+        metric = None
+        if fit is not None:
+            metric = near_inverse_depth(fit["a"] * mono + fit["b"], metres, self.scales[index])
+        measured = None
+        if mvs_depth is not None and (mvs_depth > 0).any():
+            measured = mvs_depth > 0
+            mvs_inverse = torch.where(measured, 1 / mvs_depth.clamp_min(1e-9), 0.0)
+            metric = mvs_inverse if metric is None else torch.where(measured, mvs_inverse, metric)
+        planar = None
+        if plane_inverse is not None and metric is not None and (plane_inverse > 0).any():
+            planar = plane_inverse > 0
+            metric = torch.where(planar, plane_inverse, metric)
+        hidden = None if self.masks is None else self.masks.get(index, device)
+        if hidden is not None and metric is not None:
+            metric = torch.where(hidden, 0.0, metric)
+            measured = None if measured is None else measured & ~hidden
+            planar = None if planar is None else planar & ~hidden
+        return mono, metric, measured, planar
+
+
+def textureless_weight(rgb: torch.Tensor, scale: float) -> torch.Tensor:
+    """Per pixel, exp(−(gradient magnitude / scale)²) of the grey image [H,W,3] → [H,W]."""
+    grey = rgb.mean(-1)[None, None]
+    padded = F.pad(grey, (1, 1, 1, 1), mode="replicate")
+    along_x = (padded[..., 1:-1, 2:] - padded[..., 1:-1, :-2]) / 2
+    along_y = (padded[..., 2:, 1:-1] - padded[..., :-2, 1:-1]) / 2
+    gradient = F.max_pool2d(torch.hypot(along_x, along_y), 3, stride=1, padding=1)[0, 0]
+    return torch.exp(-((gradient / scale) ** 2))
+
+
+def prior_losses(depth, alpha, target, intrinsics, prior, config: SplatConfig):
+    """``(depth loss, normal loss)`` of one render against its depth prior.
+
+    ``depth`` and ``alpha`` are the render's, ``target`` the image, all at full size;
+    ``prior`` is `Priors.get`'s triple. The comparison runs at the prior's resolution.
+    """
+    mono, metric, measured, planar = prior
+    size = mono.shape
+    small_depth = F.interpolate(depth[None, None], size=size, mode="area")[0, 0]
+    small_alpha = F.interpolate(alpha[None, None], size=size, mode="area")[0, 0]
+    opaque = small_alpha.detach() > 0.5
+    if metric is None:
+        return patch_pearson(small_depth, mono, opaque), small_depth.new_zeros(())
+    if measured is None:
+        measured = torch.zeros_like(opaque)
+    if planar is None:
+        planar = torch.zeros_like(opaque)
+    # MVS depths passed a multi-view check, and planes fit a wall's depth as a whole.
+    trusted = measured | planar
+
+    # Monocular depth smears across object edges; compare it only away from them. Trusted
+    # depths are compared everywhere they exist.
+    gy, gx = torch.gradient(metric)
+    smooth = torch.hypot(gx, gy) / metric.clamp_min(1e-6) < 0.05
+    valid = (metric > 0) & (trusted | smooth)
+    if valid.sum() < 64:
+        zero = small_depth.new_zeros(())
+        return zero, zero
+    small_target = F.interpolate(target.permute(2, 0, 1)[None], size=size, mode="area")[0]
+    textureless = textureless_weight(small_target.permute(1, 2, 0), config.textureless_gradient)
+
+    # Alpha-weighted inverse depth, on every pixel. With the normalized expected depth (and
+    # only opaque pixels compared), a floater in front of a wall can satisfy the prior by
+    # turning transparent, and the black background shows through; dark smudges under the
+    # ceiling appeared that way on vyas-room. Here a hole costs as much as a wrong depth.
+    # Monocular depth gets full weight on blank surfaces and a fifth on texture, where the
+    # photometric loss knows better; trusted (MVS, plane) depth gets full weight.
+    inverse = small_alpha / small_depth.clamp_min(1e-6)
+    residual = (inverse - metric)[valid].abs() / metric[valid].median()
+    weight = torch.where(trusted, 1.0, 0.2 + 0.8 * textureless)[valid]
+    depth_loss = (weight * residual).sum() / weight.sum()
+
+    # Normals of the smooth monocular shape on blank surfaces (MVS has none there), and
+    # the planes' normals on every plane pixel, textured or not (a poster stays flat).
+    k = intrinsics.clone()
+    k[:2] *= size[1] / depth.shape[1]
+    rendered_normals = depth_normals(small_depth, k)
+    prior_normals = depth_normals(1 / metric.clamp_min(1e-6), k)
+    weight = torch.where(planar & smooth, 1.0, textureless * (valid & ~measured & smooth))
+    weight = weight * opaque
+    disagreement = 1 - (rendered_normals * prior_normals).sum(-1)
+    normal_loss = (weight * disagreement).sum() / weight.sum().clamp_min(1.0)
+    return depth_loss, normal_loss
+
+
+@torch.no_grad()
+def drop_mirror_depths(prior, camera_to_world, intrinsics, width: int, reflectors: dict):
+    """`Priors.get`'s triple without depths that lie behind a reflector plane.
+
+    Stereo and monocular depth both see a reflection as a room behind the mirror (or under
+    the floor). There the reflection layer explains the image, and the surface itself
+    gets no depth target rather than a wrong one.
+    """
+    mono, metric, measured, planar = prior
+    if metric is None:
+        return prior
+    height, columns = metric.shape
+    k = intrinsics.clone()
+    k[:2] *= columns / width
+    ys, xs = torch.meshgrid(
+        torch.arange(height, device=metric.device, dtype=torch.float32),
+        torch.arange(columns, device=metric.device, dtype=torch.float32),
+        indexing="ij",
+    )
+    z = 1 / metric.clamp_min(1e-9)
+    local = torch.stack(((xs - k[0, 2]) / k[0, 0] * z, (ys - k[1, 2]) / k[1, 1] * z, z), -1)
+    world = local @ camera_to_world[:3, :3].T + camera_to_world[:3, 3]
+    from .reflect import seen_through_opaque
+
+    eye = camera_to_world[:3, 3]
+    behind = seen_through_opaque(world.reshape(-1, 3), eye, reflectors).reshape(metric.shape)
+    behind &= metric > 0
+    if not behind.any():
+        return prior
+    metric = torch.where(behind, 0.0, metric)
+    measured = None if measured is None else measured & ~behind
+    planar = None if planar is None else planar & ~behind
+    return mono, metric, measured, planar
+
+
+def needle_penalty(log_scales: torch.Tensor, max_ratio: float) -> torch.Tensor:
+    """Mean excess of log(largest / second-largest axis) over log(``max_ratio``).
+
+    A needle (one long axis) streaks across the image as soon as the view moves off the
+    training path. Flat discs on walls (two long axes, one short) are not penalized: only
+    the ratio of the two longest axes counts, unlike the max/min ratio of PhysGaussian.
+    """
+    top = log_scales.topk(2, dim=-1).values
+    return (top[:, 0] - top[:, 1] - math.log(max_ratio)).clamp_min(0).mean()
+
+
+def photometric_l1(rgb: torch.Tensor, target: torch.Tensor, saturation_level: float):
+    """Mean absolute error; where the capture is clipped, only a darker render counts."""
+    error = rgb - target
+    clipped = target >= saturation_level
+    return torch.where(clipped, (-error).clamp_min(0), error.abs()).mean()
+
+
+def hide_flagged(rgb: torch.Tensor, target: torch.Tensor, hidden: torch.Tensor | None):
+    """``rgb`` [H,W,3] with the capture's own colour on the pixels flagged in ``hidden``
+    (a `spacegen.transients` mask at any size, or None): there the losses see no error and
+    send no gradient, and the view's hard-view error leaves them out."""
+    if hidden is None:
+        return rgb
+    size = rgb.shape[:2]
+    hidden = F.interpolate(hidden[None, None].float(), size=size, mode="nearest")[0, 0] > 0
+    return torch.where(hidden[..., None], target, rgb)
+
+
+def split_indices(count: int, holdout_every: int) -> tuple[list[int], list[int]]:
+    if holdout_every <= 0:
+        return list(range(count)), []
+    val = [i for i in range(count) if i % holdout_every == 0]
+    return [i for i in range(count) if i % holdout_every], val
+
+
+def scene_radius(cameras: list[Camera]) -> float:
+    """1.1 × the 95th-percentile camera distance from the median camera centre.
+
+    A percentile, not the maximum: one badly registered camera must not scale every
+    learning rate and the MCMC noise.
+    """
+    centres = np.stack([c.centre for c in cameras])
+    distance = np.linalg.norm(centres - np.median(centres, axis=0), axis=1)
+    return max(1.1 * float(np.percentile(distance, 95)), 1e-3)
+
+
+def scene_extent(cameras: list[Camera], points: np.ndarray) -> float:
+    centres = np.stack([c.centre for c in cameras])
+    distance = np.linalg.norm(points - np.median(centres, axis=0), axis=1) if len(points) else [0]
+    return max(scene_radius(cameras), float(np.percentile(distance, 90)))
+
+
+def initial_model(points: np.ndarray, colors: np.ndarray, config: SplatConfig, device):
+    """Gaussians at SfM points; size = RMS distance to the 3 nearest neighbours."""
+    from scipy.spatial import cKDTree
+
+    distances, _ = cKDTree(points).query(points, k=4)
+    spacing = np.sqrt((distances[:, 1:] ** 2).mean(1)).clip(1e-7)
+    count = len(points)
+    quats = np.zeros((count, 4), np.float32)
+    quats[:, 0] = 1
+    opacity = config.initial_opacity
+    degree = config.sh_degree
+    tensors = {
+        "means": torch.from_numpy(points),
+        "scales": torch.from_numpy(np.log(spacing * config.initial_scale).repeat(3).reshape(-1, 3)),
+        "quats": torch.from_numpy(quats),
+        "opacities": torch.full((count,), math.log(opacity / (1 - opacity))),
+        "sh0": torch.from_numpy((colors - 0.5) / SH_C0)[:, None, :],
+        "shn": torch.zeros((count, (degree + 1) ** 2 - 1, 3)),
+    }
+    return GaussianModel(tensors, degree).to(device)
+
+
+def _level(config: SplatConfig, step: int) -> int:
+    factor = 1
+    for start, value in config.resolution_schedule:
+        if step >= start:
+            factor = value
+    return factor
+
+
+_LPIPS = {}
+
+
+@torch.no_grad()
+def lpips_vgg(a: torch.Tensor, b: torch.Tensor) -> float:
+    """LPIPS (VGG) of [H,W,3] images in 0..1, as reported by 3DGS and Mip-NeRF 360."""
+    if "vgg" not in _LPIPS:
+        import lpips
+
+        _LPIPS["vgg"] = lpips.LPIPS(net="vgg", verbose=False).eval().to(a.device)
+    x = a.permute(2, 0, 1)[None] * 2 - 1
+    y = b.permute(2, 0, 1)[None] * 2 - 1
+    return float(_LPIPS["vgg"](x, y))
+
+
+@torch.no_grad()
+def evaluate(
+    model,
+    cameras,
+    images,
+    indices,
+    corrections,
+    config,
+    output: Path,
+    name: str,
+    train,
+    exposure=None,
+):
+    """Per-view metrics at full training resolution, plus side-by-side previews.
+
+    Held-out views get ``psnr`` (identity colour map: the video's average exposure),
+    ``psnr_cc`` (an affine colour map fitted to the view itself) and, with ``exposure``
+    (`neighbour_exposure`), ``psnr_nb``: the colour map blended from the training
+    cameras near the view, as tours render it.
+    """
+    device = model.device
+    directory = output / "evaluation" / name
+    directory.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for number, index in enumerate(indices):
+        target = images.get(index, 1, device)
+        height, width = target.shape[:2]
+        camera = cameras[index].resized(width, height)
+        camera_to_world = torch.tensor(camera.camera_to_world, dtype=torch.float32, device=device)
+        if train and config.pose_refinement:
+            camera_to_world = corrections.camera_to_world(index, camera_to_world)
+        k = torch.tensor(camera.intrinsics, dtype=torch.float32, device=device)
+        rgb, _, alpha, _ = render(
+            model, torch.linalg.inv(camera_to_world), k, width, height, mode=config.rasterize_mode
+        )
+        neighbours = None
+        if exposure is not None and not train:
+            from ..exposure import apply_residual
+
+            residual = exposure.residual(camera.world_to_camera).to(device)
+            neighbours = apply_residual(residual, rgb).clamp(0, 1)
+        rgb = rgb.clamp(0, 1)
+        if train and config.appearance:
+            rgb = corrections.apply_colour(index, rgb).clamp(0, 1)
+        corrected = fit_colour(rgb, target)
+        row = {
+            "name": camera.name,
+            "psnr": psnr(rgb, target),
+            "psnr_cc": psnr(corrected, target),
+            "ssim": float(ssim(rgb, target)),
+            "lpips": lpips_vgg(rgb, target),
+            "coverage": float((alpha > 0.5).float().mean()),
+        }
+        if neighbours is not None:
+            row["psnr_nb"] = psnr(neighbours, target)
+        rows.append(row)
+        if number % max(1, len(indices) // 12) == 0:
+            import cv2
+
+            preview = torch.cat((target, rgb), dim=1).mul(255).round().byte().cpu().numpy()
+            scale = 960 / preview.shape[1]
+            preview = cv2.resize(preview, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            cv2.imwrite(str(directory / f"{number:04d}.jpg"), preview[..., ::-1])
+    keys = [k for k in rows[0] if k != "name"] if rows else []
+    report = {
+        "views": len(rows),
+        "gaussians": model.count,
+        "mean": {k: float(np.mean([r[k] for r in rows])) for k in keys},
+        "frames": rows,
+    }
+    write_json(directory / "metrics.json", report)
+    return report
+
+
+def neighbour_exposure(cameras, corrections, train_indices, camera_height):
+    """`spacegen.exposure.CaptureExposure` of the training cameras' current colour maps
+    (``camera_height`` in world units), or None without a height."""
+    from ..exposure import CaptureExposure
+
+    if camera_height is None or not train_indices:
+        return None
+    chosen = [cameras[i] for i in train_indices]
+    centres = np.stack([c.centre for c in chosen])
+    forwards = np.stack([c.camera_to_world[:3, 2] for c in chosen])
+    maps = corrections.colour_parameter.detach()[list(train_indices)]
+    return CaptureExposure(centres, forwards, maps, camera_height)
+
+
+def _camera_height(cameras, points) -> float | None:
+    """`scene_frame.estimate_frame`'s camera height, or None when it cannot be found."""
+    from ..scene_frame import estimate_frame
+
+    try:
+        height = float(estimate_frame(cameras, points).camera_height)
+    except (ValueError, IndexError, np.linalg.LinAlgError):
+        return None
+    return height if np.isfinite(height) and height > 0 else None
+
+
+def train_splat(
+    cameras: list[Camera],
+    image_paths: list[Path],
+    points: np.ndarray,
+    colors: np.ndarray,
+    output_dir,
+    config: SplatConfig | None = None,
+    *,
+    depth_dir: Path | None = None,
+    train_indices: list[int] | None = None,
+    val_indices: list[int] | None = None,
+    initial: GaussianModel | str | Path | None = None,
+    reflectors: dict | None = None,
+    device: str = "cuda:0",
+    log=print,
+) -> dict:
+    """Train and return ``metrics.json``; a finished run in ``output_dir`` is reused."""
+    from gsplat.strategy import MCMCStrategy
+
+    config = config or SplatConfig()
+    output = Path(output_dir).resolve()
+    metrics_path = output / "metrics.json"
+    if metrics_path.exists() and (output / "scene.ply").exists():
+        return json.loads(metrics_path.read_text())
+    output.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(config.seed)
+    rng = np.random.default_rng(config.seed)
+
+    if train_indices is None:
+        train_indices, val_indices = split_indices(len(cameras), config.holdout_every)
+    val_indices = val_indices or []
+    levels = {_level(config, s) for s, _ in config.resolution_schedule} | {1}
+    images = Images(
+        image_paths, config.max_long_side, levels, indices=[*train_indices, *val_indices]
+    )
+    radius = scene_radius([cameras[i] for i in train_indices])
+    extent = scene_extent([cameras[i] for i in train_indices], points)
+    # The scale of `neighbour_exposure` for held-out ``psnr_nb``.
+    camera_height = _camera_height([cameras[i] for i in train_indices], points)
+    if isinstance(initial, (str, Path)):
+        model = load_ply(initial, device)
+    elif isinstance(initial, GaussianModel):
+        model = initial.to(device)
+    else:
+        model = initial_model(points, colors, config, device)
+    if model.sh_degree != config.sh_degree:
+        raise ValueError("Initial model SH degree differs from the configuration")
+    if reflectors is not None and model.reflectors is None:
+        # Planes from `spacegen.reflectors` (fields as in `reflect.make_reflectors`).
+        from .reflect import INITIAL_LOGIT, reflectors_from_dict
+
+        model.reflectors = reflectors_from_dict(reflectors, device)
+        model.params["reflect"] = torch.nn.Parameter(
+            torch.full((model.count, len(reflectors["planes"])), INITIAL_LOGIT, device=device)
+        )
+    corrections = Corrections(len(cameras), config.bilateral_grid or None).to(device)
+    masks = None
+    if depth_dir and config.transient_views > 0:
+        from ..transients import TransientMasks
+
+        masks = TransientMasks(depth_dir, image_paths)
+    priors = (
+        Priors(depth_dir, image_paths, config.planar_prior, masks)
+        if depth_dir and config.depth_prior_weight > 0
+        else None
+    )
+    prior_decay = config.depth_prior_weight_final / max(config.depth_prior_weight, 1e-12)
+
+    rates = {
+        "means": config.means_lr * radius,
+        "scales": config.scales_lr,
+        "quats": config.quats_lr,
+        "opacities": config.opacities_lr,
+        "sh0": config.sh0_lr,
+        "shn": config.shn_lr,
+    }
+    if "reflect" in model.params:
+        rates["reflect"] = config.reflect_lr
+    optimizers = {k: torch.optim.Adam([model.params[k]], lr=rates[k], eps=1e-15) for k in rates}
+    fresnel_optimizer = None
+    if model.reflectors is not None:
+        model.reflectors["f0"] = model.reflectors["f0"].detach().requires_grad_(True)
+        fresnel_optimizer = torch.optim.Adam([model.reflectors["f0"]], lr=config.reflect_lr)
+    pose_optimizer = torch.optim.Adam([corrections.pose], lr=config.pose_lr)
+    colour_rate = config.bilateral_lr if corrections.grid is not None else config.appearance_lr
+    colour_optimizer = torch.optim.Adam([corrections.colour_parameter], lr=colour_rate)
+    decay = (config.means_lr_final / config.means_lr) ** (1 / config.steps)
+    strategy = MCMCStrategy(
+        cap_max=max(config.max_gaussians, model.count),
+        noise_lr=config.noise_lr,
+        refine_start_iter=config.refine_start,
+        refine_stop_iter=config.refine_stop,
+        refine_every=config.refine_every,
+        min_opacity=config.min_opacity,
+    )
+    strategy.check_sanity(model.params, optimizers)
+    state = strategy.initialize_state()
+    train_tensor = torch.tensor(train_indices, device=device)
+
+    metadata = {
+        "trainer": "spacegen.splat.train",
+        "config": asdict(config),
+        "scene_radius": radius,
+        "scene_extent": extent,
+        "train": [cameras[i].name for i in train_indices],
+        "val": [cameras[i].name for i in val_indices],
+        "initial_gaussians": model.count,
+        "reflectors": None if reflectors is None else reflectors,
+    }
+    write_json(output / "run.json", metadata)
+    order: list[int] = []
+    # Last photometric L1 of each training view; NaN until the view has been trained once.
+    view_error = torch.full((len(cameras),), float("nan"), device=device)
+    # A killed run restarts from its last checkpoint: after its last step (while saving
+    # or evaluating), or mid-run when the checkpoint holds the optimizer state of this
+    # same run (configuration, cameras and split).
+    run_key = json.dumps(
+        {"config": asdict(config), "train": list(train_indices), "val": list(val_indices)},
+        sort_keys=True,
+        default=str,
+    )
+    trainers = {**optimizers, "pose": pose_optimizer, "colour": colour_optimizer}
+    if fresnel_optimizer is not None:
+        trainers["fresnel"] = fresnel_optimizer
+    first = config.steps if _load_finished(output, model, corrections, config.steps) else 0
+    if not first:
+        resumed = _load_mid_run(output, model, corrections, trainers, run_key)
+        if resumed is not None:
+            first = resumed["step"]
+            view_error = resumed["view_error"].to(device)
+            order = list(resumed["order"])
+            rng.bit_generator.state = resumed["rng"]
+            log(f"resumed from the checkpoint at step {first}")
+    log_path = output / "training.jsonl"
+    if not first:
+        log_path.unlink(missing_ok=True)
+    elif log_path.exists():
+        rows = [r for r in log_path.read_text().splitlines() if json.loads(r)["step"] < first]
+        log_path.write_text("".join(row + "\n" for row in rows))
+    started = time.perf_counter()
+    for step in range(first, config.steps):
+        if not order:
+            order = list(rng.permutation(train_indices))
+        errors = view_error[train_tensor]
+        if rng.random() < config.hard_view_share and not errors.isnan().any():
+            index = int(train_tensor[torch.multinomial(errors.square(), 1)])
+        else:
+            index = int(order.pop())
+        level = _level(config, step)
+        degree = min(config.sh_degree, step // config.sh_interval)
+
+        target = images.get(index, level, device)
+        height, width = target.shape[:2]
+        camera = cameras[index].resized(width, height)
+        base = torch.tensor(camera.camera_to_world, dtype=torch.float32, device=device)
+        refine_pose = config.pose_refinement and step >= config.pose_start_step
+        camera_to_world = corrections.camera_to_world(index, base) if refine_pose else base
+        k = torch.tensor(camera.intrinsics, dtype=torch.float32, device=device)
+        rgb, depth, alpha, info = render(
+            model,
+            torch.linalg.inv(camera_to_world),
+            k,
+            width,
+            height,
+            sh_degree=degree,
+            mode=config.rasterize_mode,
+        )
+        if config.random_background:
+            rgb = rgb + (1 - alpha)[..., None] * torch.rand(3, device=device)
+        if config.appearance:
+            rgb = corrections.apply_colour(index, rgb)
+        if masks is not None:
+            rgb = hide_flagged(rgb, target, masks.get(index, device))
+
+        l1 = photometric_l1(rgb, target, config.saturation_level)
+        view_error[index] = l1.detach()
+        structure = ssim(rgb, target)
+        loss = (1 - config.ssim_weight) * l1 + config.ssim_weight * (1 - structure)
+        loss = loss + config.opacity_regularization * model.params["opacities"].sigmoid().mean()
+        loss = loss + config.scale_regularization * model.params["scales"].exp().mean()
+        if config.needle_weight > 0:
+            loss = loss + config.needle_weight * needle_penalty(
+                model.params["scales"], config.needle_ratio
+            )
+        prior = priors.get(index, device) if priors is not None else None
+        if prior is not None and model.reflectors is not None:
+            prior = drop_mirror_depths(prior, camera_to_world.detach(), k, width, model.reflectors)
+        if prior is not None:
+            depth_loss, normal_loss = prior_losses(depth, alpha, target, k, prior, config)
+            fade = prior_decay ** (step / config.steps)
+            loss = loss + fade * (
+                config.depth_prior_weight * depth_loss + config.normal_prior_weight * normal_loss
+            )
+        if config.appearance:
+            penalty = corrections.colour_penalty(index, config.bilateral_tv_weight)
+            loss = loss + config.appearance_regularization * penalty
+        loss.backward()
+
+        for optimizer in optimizers.values():
+            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+        if fresnel_optimizer is not None:
+            fresnel_optimizer.step()
+            fresnel_optimizer.zero_grad(set_to_none=True)
+        if refine_pose:
+            pose_optimizer.step()
+        pose_optimizer.zero_grad(set_to_none=True)
+        if config.appearance:
+            colour_optimizer.step()
+            corrections.centre(train_tensor)
+        colour_optimizer.zero_grad(set_to_none=True)
+        with torch.no_grad():
+            model.params["scales"].clamp_(max=math.log(config.max_scale_fraction * extent))
+        _prune_screen_size(model, config, info, step, width, height, prior)
+        strategy.step_post_backward(
+            model.params,
+            optimizers,
+            state,
+            step,
+            info,
+            lr=optimizers["means"].param_groups[0]["lr"] / radius**2,
+        )
+        for group in optimizers["means"].param_groups:
+            group["lr"] *= decay
+
+        if step % config.log_every == 0 or step == config.steps - 1:
+            if not torch.isfinite(loss):
+                raise FloatingPointError(f"Non-finite loss at step {step}")
+            row = {
+                "step": step,
+                "loss": float(loss.detach()),
+                "psnr": psnr(rgb.detach().clamp(0, 1), target),
+                "gaussians": model.count,
+                "downscale": level,
+                "elapsed_s": time.perf_counter() - started,
+                "gpu_peak_gib": torch.cuda.max_memory_allocated() / 2**30,
+                "means_lr": optimizers["means"].param_groups[0]["lr"],
+            }
+            with log_path.open("a") as stream:
+                stream.write(json.dumps(row) + "\n")
+            log(
+                f"step {step} loss {row['loss']:.4f} psnr {row['psnr']:.2f} n {model.count} "
+                f"x{level} {row['elapsed_s']:.0f}s {row['gpu_peak_gib']:.1f}G"
+            )
+        if step and step % config.checkpoint_every == 0:
+            training = {
+                "key": run_key,
+                "trainers": {name: o.state_dict() for name, o in trainers.items()},
+                "view_error": view_error.cpu(),
+                "order": [int(i) for i in order],
+                "rng": rng.bit_generator.state,
+            }
+            _save(output, model, corrections, step + 1, training)
+        if step and step % config.evaluate_every == 0 and val_indices:
+            report = evaluate(
+                model,
+                cameras,
+                images,
+                val_indices,
+                corrections,
+                config,
+                output,
+                f"{step:06d}",
+                False,
+                neighbour_exposure(cameras, corrections, train_indices, camera_height),
+            )
+            log(f"held-out at {step}: {report['mean']}")
+
+    _save(output, model, corrections, config.steps)
+    save_ply(output / "scene.ply", model, metadata)
+    _write_cameras(output, cameras, corrections, config, set(train_indices))
+    every = max(1, len(train_indices) // 40)
+    train_report = evaluate(
+        model, cameras, images, train_indices[::every], corrections, config, output, "train", True
+    )
+    exposure = neighbour_exposure(cameras, corrections, train_indices, camera_height)
+    val_report = (
+        evaluate(
+            model, cameras, images, val_indices, corrections, config, output, "val", False, exposure
+        )
+        if val_indices
+        else None
+    )
+    metrics = {
+        "steps": config.steps,
+        "gaussians": model.count,
+        "train_seconds": time.perf_counter() - started,
+        "train": train_report["mean"],
+        "val": val_report["mean"] if val_report else None,
+    }
+    write_json(metrics_path, metrics)
+    return metrics
+
+
+@torch.no_grad()
+def _prune_screen_size(model, config: SplatConfig, info, step, width, height, prior=None) -> None:
+    """Hand Gaussians covering a large part of the image to MCMC relocation.
+
+    A large splat whose centre lies on the depth prior's surface is kept: a door leaf a
+    hand's width from the lens needs large splats (vyas-room lost its door this way).
+    """
+    refining = config.refine_start <= step < config.refine_stop and step % config.refine_every == 0
+    if config.max_screen_fraction <= 0 or not refining:
+        return
+    radii = info["radii"]
+    if radii.dim() == 3:
+        radii = radii.max(dim=-1).values
+    oversize = radii.max(dim=0).values > max(config.max_screen_fraction * max(width, height), 64)
+    metric = None if prior is None else prior[1]
+    if oversize.any() and metric is not None:
+        candidates = oversize.nonzero()[:, 0]
+        x, y = info["means2d"][0, candidates].unbind(-1)
+        z = info["depths"][0, candidates]
+        rows = (y * metric.shape[0] / height).long()
+        columns = (x * metric.shape[1] / width).long()
+        inside = (
+            (rows >= 0) & (rows < metric.shape[0]) & (columns >= 0) & (columns < metric.shape[1])
+        )
+        found = metric[rows.clamp(0, metric.shape[0] - 1), columns.clamp(0, metric.shape[1] - 1)]
+        on_surface = (
+            inside
+            & (found > 0)
+            & (z > 0)
+            & ((1 / z.clamp_min(1e-6) - found).abs() <= config.screen_keep_depth * found)
+        )
+        oversize[candidates[on_surface]] = False
+    if oversize.any():
+        dead = math.log(config.min_opacity / 2 / (1 - config.min_opacity / 2))
+        model.params["opacities"][oversize] = dead
+
+
+def _save(output: Path, model, corrections, step: int, training: dict | None = None) -> None:
+    """``checkpoint.pt`` after ``step`` steps. Mid-run checkpoints add ``training`` (the
+    optimizer states, view order and random state needed to continue); the final one
+    leaves it out, which keeps it a third of the size."""
+    payload = {
+        "step": step,
+        "sh_degree": model.sh_degree,
+        "params": {k: v.detach().cpu() for k, v in model.params.items()},
+        "corrections": {k: v.detach().cpu() for k, v in corrections.state_dict().items()},
+        "f0": None if model.reflectors is None else model.reflectors["f0"].detach().cpu(),
+        "training": training,
+    }
+    temporary = output / "checkpoint.pt.tmp"
+    torch.save(payload, temporary)
+    temporary.replace(output / "checkpoint.pt")
+
+
+@torch.no_grad()
+def _load_finished(output: Path, model, corrections, steps: int) -> bool:
+    """Load ``checkpoint.pt`` into the model if it holds the last step of this run."""
+    path = output / "checkpoint.pt"
+    if not path.exists():
+        return False
+    state = torch.load(path, map_location=model.device, weights_only=True)
+    if state["step"] < steps or set(state["params"]) != set(model.params):
+        return False
+    for key, value in state["params"].items():
+        model.params[key] = torch.nn.Parameter(value.to(model.device))
+    corrections.load_state_dict(state["corrections"])
+    if state.get("f0") is not None and model.reflectors is not None:
+        model.reflectors["f0"] = state["f0"].to(model.device)
+    return True
+
+
+@torch.no_grad()
+def _load_mid_run(output: Path, model, corrections, trainers: dict, run_key: str) -> dict | None:
+    """Load a mid-run ``checkpoint.pt`` of this same run into the model, corrections and
+    optimizers (``trainers``, built on the current parameters); returns its training
+    state with ``step``, or None when there is none to continue from."""
+    path = output / "checkpoint.pt"
+    if not path.exists():
+        return None
+    state = torch.load(path, map_location=model.device, weights_only=True)
+    training = state.get("training")
+    if (
+        training is None
+        or training["key"] != run_key
+        or set(state["params"]) != set(model.params)
+        or set(training["trainers"]) != set(trainers)
+    ):
+        return None
+
+    for key, value in state["params"].items():
+        model.params[key] = torch.nn.Parameter(value.to(model.device))
+        trainers[key].param_groups[0]["params"] = [model.params[key]]
+    corrections.load_state_dict(state["corrections"])
+    if "fresnel" in trainers:
+        model.reflectors["f0"] = state["f0"].to(model.device).requires_grad_(True)
+        trainers["fresnel"].param_groups[0]["params"] = [model.reflectors["f0"]]
+    trainers["pose"].param_groups[0]["params"] = [corrections.pose]
+    trainers["colour"].param_groups[0]["params"] = [corrections.colour_parameter]
+    for name, trainer in trainers.items():
+        trainer.load_state_dict(training["trainers"][name])
+    return {**training, "step": int(state["step"])}
+
+
+@torch.no_grad()
+def _write_cameras(output: Path, cameras, corrections, config, train: set[int]) -> None:
+    entries = []
+    for index, camera in enumerate(cameras):
+        camera_to_world = torch.tensor(
+            camera.camera_to_world, dtype=torch.float32, device=corrections.pose.device
+        )
+        if config.pose_refinement and index in train:
+            camera_to_world = corrections.camera_to_world(index, camera_to_world)
+        entry = camera.moved(np.linalg.inv(camera_to_world.double().cpu().numpy())).to_dict()
+        entry["split"] = "train" if index in train else "val"
+        entries.append(entry)
+    write_json(
+        output / "cameras.json", {"camera_convention": "opencv_world_to_camera", "cameras": entries}
+    )
+
+
+def load_cameras(path) -> tuple[list[Camera], list[str]]:
+    listing = json.loads(Path(path).read_text())["cameras"]
+    return [Camera.from_dict(c) for c in listing], [c.get("split", "train") for c in listing]
