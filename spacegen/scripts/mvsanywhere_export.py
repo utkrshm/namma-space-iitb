@@ -10,8 +10,9 @@ licence) needs its own Python environment, so this pipeline only hands it a job:
 - ``k``: [N,4,4] intrinsics at the image's resolution, pixel-corner convention (gsplat
   and OpenCV warping: principal point + ½ from ours);
 - ``world_from_camera``: [N,4,4] OpenCV camera axes, in a z-up world (the run's
-  `scene_frame`) scaled to about metres (``metres_per_unit`` = 1.5 m / camera height),
-  since the network was trained on metric indoor scenes;
+  `scene_frame`, estimated here when the run has none yet) scaled to about metres
+  (``metres_per_unit`` = 1.5 m / camera height): the network was trained on metric
+  indoor scenes;
 - ``sources``: [N,S] source images (best first, −1 = none), from `spacegen.mvs.choose_sources`;
 - ``grid``: [2] (rows, columns) of the run's depth maps (``RUN/depth/<stem>.npy``).
 
@@ -28,6 +29,7 @@ import numpy as np
 from spacegen.config import MvsConfig
 from spacegen.mvs import choose_sources
 from spacegen.reslice import run_solution
+from spacegen.scene_frame import estimate_frame
 
 ASSUMED_CAMERA_HEIGHT_M = 1.5
 
@@ -40,7 +42,16 @@ def main() -> None:
 
     run = args.run.resolve()
     solution = run_solution(run)
-    frame = json.loads((run / "scene_frame.json").read_text())
+    path = run / "scene_frame.json"
+    if path.exists():
+        frame = json.loads(path.read_text())
+    else:  # a run stopped before the splat stage has no scene frame yet
+        estimate = estimate_frame(solution.cameras, solution.points)
+        frame = {
+            "rotation": estimate.rotation,
+            "origin": estimate.origin,
+            "camera_height": estimate.camera_height,
+        }
     rotation = np.asarray(frame["rotation"], dtype=np.float64)  # world → aligned (z up)
     origin = np.asarray(frame["origin"], dtype=np.float64)
     metres_per_unit = ASSUMED_CAMERA_HEIGHT_M / frame["camera_height"]
