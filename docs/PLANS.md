@@ -14,6 +14,46 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 11-11-26 18:10:00 IST — spacegen: mirrors and glass as real surfaces (any video)
+
+- **Status:** adopted for testing (branch `feat/r2-glass-mirrors`, a worktree kept apart
+  from the branch-unification work); defaults switch only after the A/B tests below.
+- **Finding (11-11 reflector sheets, all homes):** renders with and without the
+  reflection layer look the same. Every mirror is a second copy of the room *behind*
+  the glass (rendered depth runs far past the wall), so the mirror is a hole in the wall
+  for meshing and navigation. The ADE20K segmenter mislabels reflectors (a dressing
+  mirror in new_home as "windowpane"; a vyas_room window learned f0 0.90). The seed
+  filter only removes SfM points; densification regrows the virtual room, and the layer
+  (logit −2, f0 0.1) never takes the image over.
+- **Decision:**
+  1. *Mirror check* (`reflectors.mirror_match`): depth seen through a candidate region,
+     reflected across its plane, must land on real surfaces in front of it (share of
+     reflected points within 0.05 camera heights of a front point). Above
+     `MIRROR_MATCH` the plane is a mirror (opaque) whatever the segmenter said. Works for
+     any video: it uses only the capture's own geometry.
+  2. *Carving* (`splat.carve_reflections`): during training, Gaussians that training
+     cameras see through an opaque reflector (mirror, or the floor when
+     `floor_reflector` is on) are handed to MCMC relocation every `refine_every` steps,
+     and removed at the end. Gaussians that a camera on the plane's far side sees (a
+     real room behind the wall) are kept.
+  3. *Mirror surface*: flat Gaussians seeded on each mirror's rectangle, reflection
+     logit +2, mirror f0 starting at 0.8, so the reflection layer explains the image.
+  4. *Viewer export* (`scene_viewer.ply`): standard viewers ignore the layer, so the
+     reflection is baked back as mirrored copies of the front Gaussians, marked in a
+     `virtual` field so geometry consumers can drop them; `scene.ply` stays the
+     physically correct model.
+  5. LPIPS network follows the input's device (the GPU test failed after a CPU test).
+- **Rationale and trade-offs:** a hole in every mirror breaks Round 2 navigation and any
+  mesh. Physically, a reflection rendered from mirrored real geometry moves correctly
+  for any viewpoint. Risk: content only seen in the mirror (the person filming) cannot
+  be explained by the front geometry, so mirror PSNR may drop.
+- **Completion criteria:** on vyas_room and new_home (mirrors), coorg (windows only) and
+  room_m_block (none), 10k-step A/B against the current default: held-out PSNR within
+  0.3 dB overall; mirror pixels render at the mirror's depth (share within 5% of the
+  plane); stepped views show the reflection moving; mirror check matches the hand labels.
+  Also A/B the existing off-by-default options: floor reflector + carving, bilateral
+  grid, free-space check (transients).
+
 ## 04-11-26 05:39:03 IST — spacegen: no close-ups in look-arounds or at the ends of the walk
 
 - **Status:** adopted (CPU-checked).

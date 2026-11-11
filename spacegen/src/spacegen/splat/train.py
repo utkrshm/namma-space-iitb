@@ -473,10 +473,12 @@ def lpips_vgg(a: torch.Tensor, b: torch.Tensor) -> float:
     if "vgg" not in _LPIPS:
         import lpips
 
-        _LPIPS["vgg"] = lpips.LPIPS(net="vgg", verbose=False).eval().to(a.device)
+        _LPIPS["vgg"] = lpips.LPIPS(net="vgg", verbose=False).eval()
+    # The network follows the images: a CPU evaluation may come before a GPU one.
+    network = _LPIPS["vgg"].to(a.device)
     x = a.permute(2, 0, 1)[None] * 2 - 1
     y = b.permute(2, 0, 1)[None] * 2 - 1
-    return float(_LPIPS["vgg"](x, y))
+    return float(network(x, y))
 
 
 @torch.no_grad()
@@ -633,6 +635,24 @@ def train_splat(
         model.params["reflect"] = torch.nn.Parameter(
             torch.full((model.count, len(reflectors["planes"])), INITIAL_LOGIT, device=device)
         )
+        if config.carve_reflections and initial is None:
+            from .carve import mirror_surface
+
+            kinds = model.reflectors["kinds"]
+            if "f0" not in reflectors:
+                for index, kind in enumerate(kinds):
+                    if kind == "mirror":
+                        f0 = config.mirror_f0
+                        model.reflectors["f0"][index] = math.log(f0 / (1 - f0))
+            surface = mirror_surface(model.reflectors, model.sh_degree, config.mirror_seeds, device)
+            if surface is not None:
+                log(f"reflectors: {surface.count} mirror-surface Gaussians")
+                model = GaussianModel.concatenate([model, surface])
+    carver = None
+    if config.carve_reflections and model.reflectors is not None:
+        from .carve import Carver
+
+        carver = Carver(model.reflectors, cameras, train_indices, device)
     corrections = Corrections(len(cameras), config.bilateral_grid or None).to(device)
     masks = None
     if depth_dir and config.transient_views > 0:
@@ -792,6 +812,8 @@ def train_splat(
         with torch.no_grad():
             model.params["scales"].clamp_(max=math.log(config.max_scale_fraction * extent))
         _prune_screen_size(model, config, info, step, width, height, prior)
+        if carver is not None and step >= config.refine_start and step % config.refine_every == 0:
+            carver.kill(model, config.min_opacity, rng)
         strategy.step_post_backward(
             model.params,
             optimizers,
@@ -846,8 +868,18 @@ def train_splat(
             )
             log(f"held-out at {step}: {report['mean']}")
 
+    if carver is not None:
+        virtual = carver.virtual(model)
+        if virtual.any():
+            log(f"reflectors: removed {int(virtual.sum())} Gaussians behind mirrors/floor")
+            model = model.subset(~virtual)
     _save(output, model, corrections, config.steps)
     save_ply(output / "scene.ply", model, metadata)
+    if carver is not None:
+        from .carve import bake_reflections
+
+        # Standard viewers ignore the reflection layer: bake mirrors back for them.
+        save_ply(output / "scene_viewer.ply", bake_reflections(model, carver.eyes[::4]))
     _write_cameras(output, cameras, corrections, config, set(train_indices))
     every = max(1, len(train_indices) // 40)
     train_report = evaluate(

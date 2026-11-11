@@ -199,6 +199,13 @@ class SplatConfig:
     # step (a render took 0.15 s instead of 0.063 s). Mirrors and windows alone lost nothing.
     floor_reflector: bool = False
     reflect_lr: float = 0.05
+    # Keep the space behind mirrors (and the floor, when it is a reflector) empty: what a
+    # camera sees through them is a reflection, not geometry (`spacegen.splat.carve`).
+    # Mirrors also get a surface of flat Gaussians (``mirror_seeds`` each) and start at
+    # Fresnel f0 ``mirror_f0``.
+    carve_reflections: bool = False
+    mirror_seeds: int = 3000
+    mirror_f0: float = 0.8
     random_background: bool = False
     rasterize_mode: str = "antialiased"
     # Refinement (MCMC, Kheradmand et al. 2024).

@@ -12,12 +12,19 @@
    pixels, cast onto that plane, give its extent. Planes found in at least ``min_frames``
    frames, within 12° and 0.1 camera heights of each other, are merged. Mirrors are
    opaque; windows and glass doors are not (what is seen through them is real).
+3. **Mirror check.** The segmenter confuses mirrors, windows and dark glass. Depth seen
+   *through* a region lies behind its plane; for a mirror it is the reflected room, so
+   reflected back across the plane it lands on real surfaces in front of it, and lines
+   up there far better than when moved slightly (`mirror_match`). At least
+   ``MIRROR_MATCH`` makes the plane an (opaque) mirror, at most ``GLASS_MATCH`` makes a
+   "mirror" see-through glass. It uses only the
+   capture's own geometry, so it holds for any video.
 
 Depth on each frame is multi-view stereo where measured, else the fitted monocular depth.
 
 Output (also cached as ``<depth_dir>/reflectors.json``, with ``reflectors.jpg`` showing
 the regions used): ``{"planes" [[nx, ny, nz, d]], "tau", "kinds", "axes", "bounds",
-"opaque", "frames"}`` in world (SfM) units (the cache adds ``key``: the settings and
+"opaque", "frames", "mirror_match"}`` in world (SfM) units (the cache adds ``key``: the settings and
 solution size it was made for), with ``n · x + d = 0`` and ``n`` pointing to
 the cameras' side; ``tau`` (0.03 camera heights) is how far from a plane a Gaussian can
 still carry its reflection. The fields are those of `spacegen.splat.reflect.make_reflectors`.
@@ -41,6 +48,16 @@ SEGMENTER = "facebook/mask2former-swin-large-ade-semantic"
 # ADE20K labels that reflect, and whether they are opaque (nothing real behind them).
 GLASS = {"windowpane": False, "screen door": False, "glass": False, "mirror": True}
 NO_BOUNDS = [-1e30, 1e30, -1e30, 1e30]
+# Mirror check: how near (camera heights) a reflected point must land to a front point,
+# and the shares that make a plane a mirror or see-through glass. Between the two, the
+# segmenter's label stands.
+MATCH_DISTANCE = 0.05
+CONTROL_SHIFT = 0.25
+DIAGONALS = ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))
+MIRROR_MATCH = 0.25
+GLASS_MATCH = 0.05
+# Bump when the cached reflectors.json would differ for the same inputs.
+VERSION = 2
 
 
 def find_reflectors(
@@ -58,7 +75,12 @@ def find_reflectors(
     is still estimated for the up direction and scale. None when no plane is left."""
     # The cache is reused only for the same solution and settings: the re-slice preview
     # runs before the extra frames are added, and glass can be switched off.
-    key = {"glass": glass, "cameras": len(solution.cameras), "points": len(solution.points)}
+    key = {
+        "glass": glass,
+        "cameras": len(solution.cameras),
+        "points": len(solution.points),
+        "version": VERSION,
+    }
     cache = Path(depth_dir) / "reflectors.json" if depth_dir is not None else None
     if cache is not None and cache.exists():
         cached = json.loads(cache.read_text())
@@ -74,7 +96,7 @@ def find_reflectors(
     if np.median(centres @ up + offset) < 0:
         up, offset = -up, -offset
     result = {"key": key, "planes": [], "tau": 0.03 * height_unit, "kinds": [], "axes": []}
-    result.update({"bounds": [], "opaque": [], "frames": []})
+    result.update({"bounds": [], "opaque": [], "frames": [], "mirror_match": []})
     if frame.floor_found:
         result["planes"].append([*up.tolist(), offset])
         result["kinds"].append("floor")
@@ -82,6 +104,7 @@ def find_reflectors(
         result["bounds"].append(NO_BOUNDS)
         result["opaque"].append(True)
         result["frames"].append(len(train))
+        result["mirror_match"].append(None)
     else:
         # Mirrors and windows need only the up direction and the scale.
         log("reflectors: no floor plane found; no floor reflector")
@@ -90,21 +113,30 @@ def find_reflectors(
         found = _glass_planes(
             solution, train, Path(depth_dir), up, height_unit, device, log, max_frames
         )
+        front_points = np.asarray(solution.points, dtype=np.float64)
         for plane in found:
             if plane["frames"] < min_frames:
                 continue
+            match = mirror_match(plane["behind"], plane["plane"], front_points, height_unit)
+            kind = classify(plane["kind"], match)
+            if kind != plane["kind"]:
+                log(f"reflectors: {plane['kind']} is a {kind} (mirror match {match:.2f})")
             result["planes"].append(plane["plane"])
-            result["kinds"].append(plane["kind"])
+            result["kinds"].append(kind)
             result["axes"].append(plane["axes"])
             result["bounds"].append(plane["bounds"])
-            result["opaque"].append(GLASS[plane["kind"]])
+            result["opaque"].append(GLASS[kind])
             result["frames"].append(plane["frames"])
+            result["mirror_match"].append(match)
             result.setdefault("stems", {})[len(result["planes"]) - 1] = plane["stems"]
     log(
         "reflectors: "
         + (
             ", ".join(
-                f"{k} ({n} frames)" for k, n in zip(result["kinds"], result["frames"], strict=True)
+                f"{k} ({n} frames" + (f", mirror match {m:.2f})" if m is not None else ")")
+                for k, n, m in zip(
+                    result["kinds"], result["frames"], result["mirror_match"], strict=True
+                )
             )
             or "none"
         )
@@ -114,6 +146,48 @@ def find_reflectors(
     if not result["planes"]:
         return None
     return _without_floor(result, floor)
+
+
+def mirror_match(behind, plane, points: np.ndarray, height_unit: float) -> float | None:
+    """How much better ``behind`` (world points seen through the region, behind
+    ``plane``) lines up with the room when reflected across the plane than when the
+    reflection is also moved ``CONTROL_SHIFT`` camera heights along four diagonals: the
+    share of reflected points within ``MATCH_DISTANCE`` camera heights of one of
+    ``points`` in front, minus the mean share for the moved copies. A cluttered room
+    catches some reflected points by chance; only a mirror's reflection lines up exactly.
+    The moves are diagonal so that no wall, floor or ceiling contains them. None with
+    fewer than 30 points either side."""
+    from scipy.spatial import cKDTree
+
+    behind = np.asarray(behind, dtype=np.float64).reshape(-1, 3)
+    normal, offset = np.asarray(plane[:3], dtype=np.float64), float(plane[3])
+    front = points[points @ normal + offset > MATCH_DISTANCE * height_unit]
+    if len(behind) < 30 or len(front) < 30:
+        return None
+    tree = cKDTree(front)
+    reflected = behind - 2 * (behind @ normal + offset)[:, None] * normal
+
+    def share(shift: np.ndarray) -> float:
+        distance, _ = tree.query(reflected + shift, k=1)
+        return float((distance < MATCH_DISTANCE * height_unit).mean())
+
+    side = np.cross(normal, [0.0, 0.0, 1.0] if abs(normal[2]) < 0.9 else [1.0, 0.0, 0.0])
+    side /= np.linalg.norm(side)
+    other = np.cross(normal, side)
+    moves = [a * normal + b * side + c * other for a, b, c in DIAGONALS]
+    control = np.mean([share(m / np.sqrt(3) * CONTROL_SHIFT * height_unit) for m in moves])
+    return share(np.zeros(3)) - float(control)
+
+
+def classify(kind: str, match: float | None) -> str:
+    """The segmenter's ``kind``, overruled by the mirror check where it is clear."""
+    if match is None:
+        return kind
+    if match >= MIRROR_MATCH:
+        return "mirror"
+    if kind == "mirror" and match <= GLASS_MATCH:
+        return "glass"
+    return kind
 
 
 def _without_floor(result: dict, floor: bool) -> dict | None:
@@ -248,12 +322,18 @@ def _glass_planes(solution, train, depth_dir, up, height_unit, device, log, max_
                     continue
                 surface = centre + world_rays[region][inside] * hit[inside][:, None]
                 pick = rng.choice(len(surface), min(400, len(surface)), replace=False)
+                # What the camera sees through the region: depth behind the plane.
+                seen = region & (depth > 0)
+                through = centre + world_rays[seen] * depth[seen][:, None]
+                through = through[through @ normal + offset < -MATCH_DISTANCE * height_unit]
+                take = rng.choice(len(through), min(400, len(through)), replace=False)
                 candidates.append(
                     {
                         "kind": kind,
                         "normal": normal,
                         "offset": offset,
                         "points": surface[pick],
+                        "behind": through[take],
                         "stem": stem,
                     }
                 )
@@ -320,6 +400,8 @@ def _merge(candidates, up, height_unit, limit: int = 4):
                 # by its mullions), which must not pass the min_frames gate alone.
                 "frames": len({c["stem"] for c in cluster}),
                 "stems": sorted({c["stem"] for c in cluster}),
+                # Points seen through the region (for the mirror check); may be empty.
+                "behind": np.concatenate([c.get("behind", np.zeros((0, 3))) for c in cluster]),
             }
         )
     planes.sort(key=lambda p: -p["frames"])

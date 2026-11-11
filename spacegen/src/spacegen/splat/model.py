@@ -212,6 +212,8 @@ def save_ply(path: str | Path, model: GaussianModel, metadata: dict | None = Non
     extras = {k: v.detach().cpu().numpy() for k, v in model.extras.items()}
     if "filled" in extras:
         dtype.append(("filled", "u1"))
+    if "virtual" in extras:
+        dtype.append(("virtual", "u1"))
     if "support" in extras:
         dtype += [("support_0", "<u4"), ("support_1", "<u4")]
     if "reflect" in params:
@@ -224,6 +226,8 @@ def save_ply(path: str | Path, model: GaussianModel, metadata: dict | None = Non
         vertices[name] = value
     if "filled" in extras:
         vertices["filled"] = extras["filled"].astype(np.uint8)
+    if "virtual" in extras:
+        vertices["virtual"] = extras["virtual"].astype(np.uint8)
     if "support" in extras:
         bits = extras["support"].astype(np.int64).view(np.uint64)
         vertices["support_0"] = (bits & np.uint64(0xFFFFFFFF)).astype(np.uint32)
@@ -268,6 +272,8 @@ def load_ply(path: str | Path, device: str = "cuda:0") -> GaussianModel:
     extras = {}
     if "filled" in names:
         extras["filled"] = torch.from_numpy(np.asarray(vertices["filled"]).astype(np.int64))
+    if "virtual" in names:
+        extras["virtual"] = torch.from_numpy(np.asarray(vertices["virtual"]).astype(np.int64))
     if "support_0" in names:
         low = np.asarray(vertices["support_0"]).astype(np.uint64)
         high = np.asarray(vertices["support_1"]).astype(np.uint64)
