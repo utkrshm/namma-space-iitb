@@ -1,13 +1,19 @@
 # Gaussian splatting from refined VGGT geometry
 
+**Historical follow-up record:** The export adapters, navigation correction and
+checkpoint-continuation code described below are not included in the committed
+repository. Only their documentation, capture/training configs and dependency
+declarations are preserved here. See [STATE.md](STATE.md#historical-experiment-preservation)
+for the source-availability boundary; the related commands require the uncommitted
+historical worktree implementation.
+
 `src/splatting` fits 3D Gaussians to posed RGB images, using refined depth and
 world-space point maps for initialization and depth supervision. `src/rendering`
 provides the differentiable renderer used by training, offline export and viewing.
 
-**Execution target:** your development server. This implementation was authored
-without installing dependencies or executing project code on the authoring machine.
-Runtime compatibility, integration with the remote VGGT files and visual quality
-remain unverified.
+**Execution target:** the development server. Real CPU/CUDA training/rendering tests
+now pass on the RTX A4000. The two selected actual-capture runs are recorded in
+[STATE.md](STATE.md). The implementation was originally authored without runtime access.
 
 ## Splatting from dense SfM cameras (`train_sfm_splat.py`) — verified on Coorg
 
@@ -241,7 +247,10 @@ refinement growth; the defaults are a starting configuration, not a hardware fit
 Run these commands **on the development server** from the repository root:
 
 ```bash
-uv sync --extra splatting-viewer
+uv sync --extra splatting-server
+export CUDA_HOME="$PWD/outputs/coorg_bnb/splatting/runtime/cuda-12.1"
+export MAX_JOBS=4
+export TORCH_CUDA_ARCH_LIST=8.6
 ```
 
 The `splatting` extra installs PyTorch, gsplat, SciPy and plyfile. The
@@ -250,10 +259,18 @@ Viser. gsplat is pinned to **1.5.3** because the budgeted refinement strategy us
 version-specific strategy hooks and operations. Its opacity-reset scheduling is
 implemented explicitly to avoid that version's bitwise-comparison reset bug.
 
-`pyproject.toml` declares these dependencies. `uv.lock` has deliberately not been
-regenerated on the authoring machine; resolve/update it on the development server
-with the command above before using locked workflows. Actual installation has not
-been verified.
+The `splatting-server` extra selects PyTorch **2.5.1+cu121** and includes the viewer.
+Use this extra for every command on the current driver-535 server: replace
+`--extra splatting`/`--extra splatting-viewer` in the generic examples below with
+`--extra splatting-server`. Default PyTorch currently requires an incompatible
+CUDA 13 driver. The server extra and the newer `revisits` extra are mutually
+exclusive. `setuptools` is required by PyTorch's extension compiler.
+
+The matching NVIDIA CUDA 12.1 compiler, runtime headers and CCCL have been installed
+locally under the shared runtime path above, without changing the system driver.
+The historical worktree's uncommitted `uv.lock` records actual dependencies; it is
+not included in this documentation/configuration revision. gsplat's first real CUDA test
+compiled its extension successfully with the settings above.
 
 ## Input contract
 
@@ -381,6 +398,100 @@ Before downsampling, points are reprojected into their own camera and compared
 with the refined depth. Excess disagreement raises an alignment error rather
 than training on incompatible maps.
 
+## Selected Coorg section-alignment/export-thinning runs
+
+`outputs` is a symlink to `/home/utkarsh/utkarsh-namma-space-iitb/outputs`.
+`prepare_section_splat.py` calls `src.splatting.prepare_section_export` to adapt the
+exact exported NPZ observations. The baseline contains 999,971 observations;
+`thinning_only` contains 4,999,855 (q25 confidence unchanged, cap raised to 5m).
+Both share the same 161 cameras and owner-section RGB. Non-exported point/depth
+pixels are NaN, not interpolated or silently replaced by dense predictions.
+RGB is supervised across the full saved padding mask. These are aligned original
+VGGT outputs, not the rejected multiview-refinement experiments.
+
+```bash
+uv run --extra splatting-server prepare_section_splat.py \
+  outputs/coorg_bnb/section_alignment \
+  outputs/coorg_bnb/section_alignment/point_cloud.npz \
+  outputs/coorg_bnb/splatting/section_alignment_input
+
+uv run --extra splatting-server prepare_section_splat.py \
+  outputs/coorg_bnb/section_alignment \
+  outputs/coorg_bnb/section_alignment/export_sensitivity/thinning_only/point_cloud.npz \
+  outputs/coorg_bnb/splatting/thinning_only_input
+```
+
+The preparation command requires a fresh output directory and checks every frame's
+own-camera alignment and exported RGB correspondence. It preserves timestamps,
+source frame metadata, pixel transforms and an export SHA-256. Do not rerun over
+the already prepared inputs.
+
+Both training runs use `configs/coorg_splatting.toml` (30k steps, 141 train/20 holdout
+frames, up to 1m seeds/1.5m refined Gaussians). Cross-view support is disabled for
+this sparse-depth handoff; a missing target sample cannot establish inconsistency.
+Initialization still excludes holdouts, fuses voxels and removes isolated points.
+
+```bash
+uv run --extra splatting-server train_gaussian_splat.py \
+  outputs/coorg_bnb/splatting/section_alignment_input/scene.json \
+  --config configs/coorg_splatting.toml \
+  --output outputs/coorg_bnb/splatting/section_alignment --device cuda:0
+
+uv run --extra splatting-server train_gaussian_splat.py \
+  outputs/coorg_bnb/splatting/thinning_only_input/scene.json \
+  --config configs/coorg_splatting.toml \
+  --output outputs/coorg_bnb/splatting/thinning_only --device cuda:0
+```
+
+Set `CUDA_HOME` as above, then view the completed outputs in separate terminals:
+
+```bash
+uv run --offline --extra splatting-server view_gaussian_splat.py \
+  outputs/coorg_bnb/splatting/section_alignment/scene.ply \
+  --cameras outputs/coorg_bnb/splatting/section_alignment_input/scene.json \
+  --device cuda:0 --port 8090 --max-image-side 1024
+
+uv run --offline --extra splatting-server view_gaussian_splat.py \
+  outputs/coorg_bnb/splatting/thinning_only/scene.ply \
+  --cameras outputs/coorg_bnb/splatting/thinning_only_input/scene.json \
+  --device cuda:0 --port 8091 --max-image-side 1024
+```
+
+Open `http://127.0.0.1:8090` and `http://127.0.0.1:8091` on the server (or forward
+those ports over SSH). Port 8080 was already occupied during verification.
+The capture-camera dropdown provides all 161 saved views. Keep all three CUDA
+environment variables shown above when launching the viewer to reuse the tested
+extension build rather than compiling a different architecture variant. All three
+selected runs are complete. Their packages, compiled extension and Viser assets
+are local; the viewing commands use `--offline` and require no internet.
+
+### Room M Block
+
+The single joint reconstruction is adapted using its actual saved model-grid RGB,
+camera poses, intrinsics, dense camera-Z depth and `depth_world_points` arrays.
+Per-view q25 confidence filtering removes geometry only, preserving RGB supervision.
+No floor alignment or world normalization is applied. All 36 cameras are retained;
+32 train and 4 are held out.
+
+```bash
+uv run --extra splatting-server prepare_reconstruction_splat.py \
+  outputs/room_m_block/reconstruction outputs/room_m_block/splatting/input
+
+uv run --extra splatting-server train_gaussian_splat.py \
+  outputs/room_m_block/splatting/input/scene.json \
+  --config configs/room_splatting.toml \
+  --output outputs/room_m_block/splatting/trained --device cuda:0
+
+uv run --offline --extra splatting-server view_gaussian_splat.py \
+  outputs/room_m_block/splatting/trained/scene.ply \
+  --cameras outputs/room_m_block/splatting/input/scene.json \
+  --device cuda:0 --port 8092 --max-image-side 1024
+```
+
+The Room config uses 30k steps, up to 300k seeds/700k refined Gaussians, and real
+cross-view depth support (unlike the sparse Coorg export handoff). The preparation
+command requires a fresh directory; the current input is already prepared.
+
 ## Training a splat
 
 ```bash
@@ -459,6 +570,42 @@ be nondeterministic. Resume continues the original schedule; it does not extend
 `training.steps`. JSONL diagnostics may contain repeated steps after recovering
 from work performed since the last complete checkpoint.
 
+### Continuing a completed run for more steps
+
+Use `--continue-from`, with a fresh output directory and a configuration changing
+**only** `training.steps` to a larger value. This restores all model, Adam,
+refinement and RNG states while preserving source/runtime validation. The parent
+checkpoint must be complete. Its original learning-rate/depth schedule is retained
+as `schedule_steps`, with terminal values held during extra steps; densification
+does not restart. `run.json`/checkpoints record parent path, step and configuration.
+The original result remains available for comparison. An interrupted extension
+uses normal `--resume` with the extended configuration and its own output directory.
+
+```bash
+uv run --offline --extra splatting-server train_gaussian_splat.py \
+  outputs/coorg_bnb/splatting/section_alignment_input/scene.json \
+  --config configs/coorg_splatting_60k.toml \
+  --continue-from outputs/coorg_bnb/splatting/section_alignment/checkpoint.pt \
+  --output outputs/coorg_bnb/splatting/section_alignment_60k --device cuda:0
+```
+
+This is additional fixed-camera fitting, not a new geometric refinement. Compare
+held-out results: extra optimization may sharpen fitted views without resolving
+inconsistent poses, doubled surfaces, missing coverage or unsupported viewpoints.
+
+The selected section-alignment extension is complete. Train PSNR improved
+**28.68 → 30.64 dB**, but held-out PSNR changed only **16.99 → 17.07 dB** and
+held-out SSIM fell **0.594 → 0.588**. Final dining/cloth previews still have rough,
+doubled surfaces. The original 30k result is retained. To view the 60k result with
+the corrected controls (already running on 8095 during verification):
+
+```bash
+uv run --offline --extra splatting-server view_gaussian_splat.py \
+  outputs/coorg_bnb/splatting/section_alignment_60k/scene.ply \
+  --cameras outputs/coorg_bnb/splatting/section_alignment_input/scene.json \
+  --port 8095 --max-image-side 1024
+```
+
 ### Outputs
 
 ```text
@@ -524,6 +671,42 @@ The viewer coalesces camera updates and serializes GPU rendering across clients.
 `--max-image-side` and `--fps` bound requested resolution and update rate.
 The actual frame rate depends on server load, scene size and network latency.
 
+### Scene-relative navigation
+
+Movement uses the reconstruction's arbitrary units, not assumed metres. Default
+speed is **0.05 × the recorded scene radius per second**; external models without
+that metadata use a robust radius of sampled Gaussian means. `--move-speed` sets
+an explicit speed in scene units/s. The per-client **Movement speed** slider
+multiplies it from 0.1× to 3×; **Reset view** returns to the selected capture.
+
+- W/A/S/D translate, E/Q move up/down, arrow keys turn; diagonal movement is normalized.
+- Key integration runs independently of Viser's render-frame delta. Idle time is
+  excluded, each update is capped at 50 ms, and blur/hidden tabs clear held keys.
+  Software rendering or stalled frames therefore slow movement rather than jumping.
+- Orbit targets use sampled central scene depth instead of a fixed one-unit target.
+  Browser clipping and orbit-distance bounds follow scene scale. Model coordinates,
+  saved cameras and CUDA rendering conventions are unchanged.
+- Mouse orbit/pan/zoom remain Viser controls; GUI inputs retain keyboard interaction.
+  Viser is pinned to **1.1.1** because the keyboard bridge uses its existing
+  `RunJavascriptMessage` and browser camera-controller interface. No dependency
+  source or compiled frontend bundle is patched.
+
+Real Chrome/SwiftShader testing reproduced a 120 ms W tap after idle moving **1.07**
+scene units in the original viewer (median captured-camera spacing **0.0698**).
+The fixed viewer moved **0.00791**; a regression run measured **0.00822**, verified
+no drift after keyup, verified Reset view, and adjusted the speed slider with arrow
+keys without moving the camera:
+
+```bash
+NAMMA_VIEWER_URL=http://127.0.0.1:8094 uv run --offline --extra splatting-server \
+  pytest tests/splatting/test_navigation_browser.py -q -ra -s
+```
+
+The test starts isolated headless Chrome and drives actual CDP keyboard/mouse
+events against a real running splat viewer. It skips unless `NAMMA_VIEWER_URL` is
+set. Refreshing an old viewer process does not load updated Python code: restart
+the viewer, or use the already-running corrected baseline viewer on **8094**.
+
 The default listener is `127.0.0.1:8080`. Use your normal SSH port forwarding to
 open it from your browser. `--host` can select an interface on the development
 server. No external training service is involved. An exported PLY sidecar or
@@ -535,6 +718,33 @@ uses a centred, square-pixel pinhole camera fitted to its browser aspect ratio;
 it does not reproduce off-centre principal points or differing `fx`/`fy` exactly.
 Use offline rendering for exact input intrinsics. This is an orbit viewer, not
 a collision-aware navigation application.
+
+## Chrome reports “WebGL unavailable”
+
+Although splat rendering runs on CUDA, Viser's frontend needs a working WebGL
+context to display the returned image and control its camera. On this machine,
+Chrome 147's current Wayland session fell back to `--use-gl=disabled`. Isolated
+native-OpenGL testing reproduced `GLX BadMatch`/GPU-process crashes; the EGL path
+selected Mesa/llvmpipe and reported WebGL2 blocklisting. Device ACLs allow this
+user to access the NVIDIA render node. These checks isolate the browser graphics
+path, not the precise underlying driver/compositor incompatibility.
+
+An isolated Chrome headless test with SwiftShader successfully created WebGL2.
+Use the same backend in a separate visible browser profile (no downloads needed):
+
+```bash
+google-chrome-stable \
+  --user-data-dir=/tmp/opencode/namma-splat-browser \
+  --ozone-platform=wayland \
+  --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader \
+  http://127.0.0.1:8090
+```
+
+The explicit SwiftShader flag opts that isolated browser profile into software
+WebGL. Only frontend display uses software; the Python Gaussian renderer remains
+on CUDA. Viser may show an orange software-rendering notice. The existing main
+Chrome profile is not modified. Visible-browser orbit/pan verification remains
+for the user; the context test was headless.
 
 ## Python API
 
@@ -563,13 +773,11 @@ the splatting extras. The renderer preserves autograd for training; use
 
 ## Verification on the development server
 
-The following commands are supplied for later execution; **none have been run
-on the authoring machine**:
+Development-server validation (set the CUDA environment above):
 
 ```bash
-uv run --extra splatting ruff check src/splatting src/rendering src/__init__.py tests/splatting train_gaussian_splat.py render_gaussian_splat.py view_gaussian_splat.py
-uv run --extra splatting pytest tests/splatting -m 'not cuda' -q -ra
-uv run --extra splatting pytest tests/splatting -m cuda -q -ra
+uv run --extra splatting-server ruff check
+uv run --extra splatting-server pytest tests/splatting -q -ra
 ```
 
 Tests exercise actual array/image contracts, geometric reprojection, known-plane
@@ -583,8 +791,8 @@ correctness, not real-capture reconstruction quality.
 After numeric checks pass, run a representative actual capture on the server.
 Inspect held-out reference/render pairs and the orbit viewer for holes, floaters,
 double surfaces, exposure shifts and poor occlusion. Record observations and
-runtime versions in [STATE.md](STATE.md). No real-capture splat, viewer smoke test,
-performance measurement or visual inspection has yet been performed.
+runtime versions in [STATE.md](STATE.md), which records current execution and
+visual-inspection results.
 
 ## Implementation references
 

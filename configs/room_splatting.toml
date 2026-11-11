@@ -1,0 +1,18 @@
+[data]
+max_image_side = 518
+cache_frames = 36
+holdout_every = 8
+min_consistent_views = 1
+
+[initialization]
+points_per_frame = 30000
+max_points = 300000
+
+[training]
+steps = 30000
+checkpoint_every = 5000
+evaluate_every = 10000
+log_every = 500
+
+[refinement]
+max_gaussians = 700000

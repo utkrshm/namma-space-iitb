@@ -1,5 +1,11 @@
 # Project plans
 
+## 11-11-26 16:49:26 IST — Preserve splatting experiment records and configuration
+
+- **Status:** Adopted at the user's request.
+- **Decision:** Commit the historical documentation, the three capture/training configurations and `pyproject.toml` changes. Leave the follow-up implementation, tests and `uv.lock` changes uncommitted.
+- **Rationale:** Preserve the experiment settings, outcomes and lessons without incorporating the experimental adapters, navigation correction or checkpoint-continuation implementation into repository history.
+- **Handoff:** `STATE.md` explicitly records that the supporting follow-up code is absent from the committed repository. Commands and verification reports in these documents describe the historical local worktree, not the capabilities of this revision.
 ## 11-11-26 16:49:26 IST — Reject premature geometric-fidelity follow-up
 
 - **Status:** Rejected at the user's request; supersedes the two local geometry/fusion plans below.
@@ -41,6 +47,31 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 27-10-26 14:12:18 IST — Scale-aware viewer navigation and extended fitting
+
+- **Status:** Adopted following user reports of keyboard teleportation and rough appearance.
+- **Evidence:** Real Chrome/SwiftShader CDP input reproduced a 120 ms W tap moving 1.07 scene units after idle, versus median saved-camera spacing 0.0698. Viser 1.1.1 uses a fixed 2 units/s and render-frame delta, so low-rate/demand rendering can apply elapsed idle time. Viewer presets also used a hard-coded one-unit orbit target.
+- **Decision:** Install a per-client keyboard controller through Viser's existing JavaScript message mechanism, pin its tested frontend version, consume navigation keys before Viser's handler, and integrate actual held-key time with bounded frame deltas. Set default linear speed from reconstruction scale, normalize diagonal movement, clear keys on blur/visibility changes and expose a speed multiplier/reset control. Set orbit target distances from sampled local scene geometry and bounded orbit distances. Keep model/checkpoint coordinates unchanged. Verify actual browser key input and screenshots, not only WebSocket delivery.
+- **Longer training:** Explicit `--continue-from` starts a fresh output from a completed checkpoint, preserving parameters, optimizer/refinement/RNG states, input fingerprints and package checks. Only the total step count may increase. Preserve the original learning-rate/depth schedule and hold its terminal values beyond the original end; do not restart densification or overwrite the 30k comparison. Extend the currently viewed Coorg section-alignment run to 60k and compare train/holdout metrics and previews. Extra fitting is not assumed to fix upstream pose/depth inconsistencies.
+- **Affected components:** Viewer/navigation helper and JavaScript, dependency pin, training/CLI continuation, regression checks, run configuration and documentation.
+- **Completion criteria:** A short W tap after idle makes a small scene-relative displacement in real Chrome; preset/reset/speed controls work; real CUDA continuation preserves the original run; 60k fitting completes and is evaluated against 30k.
+
+## 27-10-26 10:54:00 IST — Add Room M Block splatting
+
+- **Status:** Adopted at the user's request during Coorg training.
+- **Decision:** Adapt Room M Block's saved 36-camera joint reconstruction, using depth-unprojected world maps, decoded camera-head poses/intrinsics and model-grid RGB. Keep the valid RGB/padding mask separate from per-view q25 geometry eligibility. Train a 30k-step fixed-camera splat after the already queued Coorg run, with 4 temporal holdouts, 300k seed/700k refined Gaussian budgets and real multiview depth support.
+- **Rationale:** This capture has a single joint reconstruction rather than section alignment. Its saved dense predictions provide the required handoff directly; no new VGGT inference or changes to upstream outputs are required.
+- **Affected components:** Dense reconstruction adapter, root preparation script, Room training config and splatting/state documentation.
+- **Completion criteria:** All 36 frames pass own-camera alignment; training/export finish; inspect held-out previews and exercise the real viewer.
+
+## 27-10-26 09:59:16 IST — Server validation and two export-initialized splats
+
+- **Status:** Adopted following the user's selection of section alignment and export thinning only.
+- **Decision:** Symlink the shared `outputs/` directory. Adapt the exact baseline and `export_sensitivity/thinning_only/point_cloud.npz` observations into sparse camera-Z/world-point maps, paired with the saved owner section's full RGB, padding mask, intrinsics and source pixel transform. Preserve exported point eligibility rather than initializing both runs from identical dense predictions. Non-exported geometry is NaN; RGB supervision remains dense over valid image pixels. Holdout geometry remains excluded from initialization.
+- **Rationale and trade-offs:** The two exports share cameras and model predictions but differ in point sampling (999,971 versus 4,999,855 observations). Training directly from dense predictions would erase that experimental difference. Shared bounded initialization/refinement settings may further filter/fuse these observations; record actual seed counts. These are original aligned predictions, not multiview-refined geometry.
+- **Runtime:** Use a dedicated CUDA 12.1/PyTorch 2.5.1 server extra because the server's 535 driver cannot run the default CUDA 13 PyTorch. Obtain the matching NVIDIA compiler/runtime headers locally for gsplat compilation; do not change the system driver. Keep the incompatible revisits extra separate.
+- **Affected components:** Dependency configuration/lock, export-to-manifest adapter, run configuration, validation fixes and splatting/state documentation.
+- **Completion criteria:** Ruff and real CPU/CUDA splatting tests pass; both selected runs finish, export Gaussian PLY/checkpoints/metrics, and receive preview inspection and working viewer commands.
 ## 26-10-26 10:20:08 IST — Defer multi-view refinement and return to reconstruction
 
 - **Status:** Adopted at the user's request on `fix/recon-mv-refinement`.
