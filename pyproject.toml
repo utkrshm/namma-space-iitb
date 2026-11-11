@@ -22,8 +22,24 @@ packages = ["src"]
 namma-preprocess = "src.preprocessing.cli:main"
 namma-reconstruct = "src.reconstruction.cli:main"
 namma-refine = "src.refinement.cli:main"
+namma-loop-closure = "src.loop_closure.cli:main"
+namma-sfm = "src.sfm.cli:main"
+namma-splat = "src.splatting.cli:main"
+namma-sfm-splat = "src.splatting.sfm_cli:main"
+namma-render-splat = "src.rendering.cli:main"
+namma-view-splat = "src.splatting.viewer:main"
 
 [project.optional-dependencies]
+splatting = [
+    "gsplat==1.5.3",
+    "torch>=2.4,<3",
+    "scipy>=1.14,<2",
+    "plyfile>=1.1,<2",
+]
+splatting-viewer = [
+    "namma-space-iitb[splatting]",
+    "viser>=1.0,<2",
+]
 alignment = [
     "scipy>=1.14",
 ]
@@ -42,6 +58,14 @@ reconstruction = [
 viewer = [
     "open3d>=0.19",
 ]
+sfm = [
+    "pycolmap>=3.12",
+    "lightglue",
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
+    "transformers>=5.20.2",
+    "scipy>=1.14",
+]
 revisits = [
     "lightglue",
     "torch>=2.14.1",
@@ -54,6 +78,7 @@ refinement = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["cuda: real gsplat rendering/training tests requiring CUDA on the development server"]
 
 [tool.ruff]
 line-length = 100
