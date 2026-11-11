@@ -2,6 +2,22 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
+**Last updated:** `26-10-26 10:20:08 IST`
+
+## Current Focus
+
+Multi-view refinement is a **promising direction, but explored too early**. Preserve
+its executed dense-anchor Coorg run, constrained-pose export, joint-input M Block run,
+real matcher controls and export audits as experimental evidence; defer further
+refinement until base reconstruction is stabilized, then reassess its interaction
+with that stage. Active work is moving to `feat/reconstruction`; no evidence here
+establishes that branch as superior. Current refinement results improve some held-out
+metrics and visible structure but **do not meet the scene-quality goal**: entrance/
+upper-wall layering remains and the cloud is not navigation-ready.
+The latest execution checklist, JSON-derived measurements, exact commands and
+remaining checks are in [REFINEMENT.md](REFINEMENT.md). Results recorded here are
+the current machine's actual outputs; older results below remain historical and are
+not substituted for these runs. See [PLANS.md](PLANS.md) for the adopted design.
 **Last updated:** `04-11-26 05:06:30 IST`
 
 ## Current Focus
@@ -143,6 +159,7 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 | VGGT inference and point-cloud export | Verified on both captures; Coorg original/section clouds also reviewed headlessly |
 | Floor-plane alignment | Implemented and verified on real outputs; Coorg floor residuals reduced, cross-view drift remains |
 | Coorg high-resolution section alignment | Verified on real Coorg outputs: connected global graph, all seven primary handoffs pass, improved consistency and visual structure; residual distortion remains |
+| Multi-view camera/depth refinement | Implemented and exercised on Coorg and M Block; all execution checks and audits completed, scene-quality goal not met |
 | Loop closure (`src/loop_closure/`) | Implemented and run on real Coorg outputs; B gives a measurable gain (sequential −35%, held-out loops −10%); dining-wing drift and wall layering remain (no verifiable dining loop in this capture) |
 | Gaussian splatting (`src/splatting`) | Implemented (awaiting verification on development server) |
 | Shared rendering and Python/Viser viewer | Implemented (awaiting verification on development server) |
@@ -152,6 +169,121 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 
 ## Latest Decision
 
+- **Timestamp:** `26-10-26 10:20:08 IST`
+- **Decision:** Preserve multi-view refinement as promising but premature; defer it until base reconstruction is stabilized, reassess its interaction then, and make `feat/reconstruction` active work. No comparative superiority claim is supported.
+- **Reference:** “Defer multi-view refinement and return to reconstruction” in [PLANS.md](PLANS.md).
+
+## Current Progress
+
+### Multi-view refinement execution (current machine)
+
+- **Recorded `26-10-26 10:12:33 IST`:** Main execution regenerated the Coorg baseline
+  because prior multi-view outputs were not transferred. Its deterministic base tracks
+  remain **29,409 tracks / 78,861 observations**, 660 candidates and 252 supported
+  pairs. The baseline test median/p90 is **0.014908441925989 / 0.055694211609**.
+- Coorg `dense_links_v2` added **363 tracks / 726 observations**. Accepted pair counts:
+  23/24 **104**, 24/25 **70**, 36/37 **83**, 37/38 **59**, 140/141 **47**. The graph
+  changed from **8 to 3 components**, with anchors **0, 51, 140**; there is still no
+  link to isolated views 51–57 or the dining group 140–160. Main inspected two dense
+  match sheets from five accepted pair groups: floor/shoe anchors look plausible, while the repetitive grille
+  remains ambiguous and there is no independent accuracy proof. The dense result
+  improves the living wall, but entrance/upper-wall layering and green floor patches
+  remain; it is rejected as a successful whole-scene reconstruction.
+- Baseline refinement test median/p90 changes **0.014908441925989 / 0.055694211609 →
+  0.002817065372553119 / 0.01319972200159**. Dense-anchor test median/p90 changes
+  **0.0149222511 / 0.0557457992 → 0.00289809773 / 0.01325093729**; its denominator
+  changes with the added observations. The constrained-pose test used
+  `--field-steps 0 --geometry-prior-weight 0.2` and exact effective dense tracks
+  `tracks_c53000b9c55f7c84.npz`; its selected initial state is unchanged, before and
+  after **0.0149222511 / 0.0557457992**. Coorg dense output contains **1,673,762 points**.
+- The joint-input M Block route completed for all **36 frames** after an OpenCV remap
+  batch fix and resumption with `--export-only`. On **2,254** test pairs, median/p90
+  changed **0.024690008895 / 0.070772898169 → 0.003012746528 / 0.009096651970**.
+  It has one training component anchored at view 0 and **1,395,236 points**. Main's
+  visual review sees slight bed/room improvement, but holes remain; it is not
+  navigation-ready.
+- All four `audit_report.json` reports passed: regenerated baseline, dense Coorg,
+  constrained-pose Coorg and M Block. Dense Coorg also passed the enhanced
+  exact-metadata audit. Dense
+  held-out protection compared baseline
+  **78,861** to augmented **79,587** observations: **726** additions across five
+  pairs, original arrays/pairs unchanged, all additions training-only, **0** held-out
+  mask hits, nearest held-out distance **10.1782547 px** (median **46.5522 px**).
+  The real matcher controls accepted 400 positive warped matches (24×16 px), with median/p90 residual
+  **0.76069 / 1.19252**; blank control returned zero and cross-capture control
+  returned zero. Flow added 850 training-only observations with zero held-out mask
+  hits. Its minimum integer-rounded Euclidean distance was **9.393 px**; do not
+  describe this as satisfying a continuous 10 px radius.
+- Main inspected PLY-backed `geometry_comparison.jpg` (three angles), `supported_comparison`,
+  and `camera_comparison_00.jpg` for dense Coorg; component views 51 and 140; M Block
+  `geometry_comparison.jpg` and `camera_comparison_04`; and constrained-pose geometry
+  (initial/identity state). Dense-match sheets `dense_matches_00.jpg` and
+  `dense_matches_04.jpg` were inspected (five accepted pair groups, not five sheets).
+  Sampled matches look plausible, but
+  repeated grille ambiguity remains and there is no independent truth validation.
+  These checks support the observations above, not ground-truth geometric accuracy.
+- **Confirmed checks:** `OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 uv run --no-sync pytest tests/test_refinement.py tests/test_refinement_cache.py tests/test_refinement_controls.py tests/test_refinement_inspection.py tests/test_refinement_validation.py tests/reconstruction -q` — **88 passed in 53.87 s**. Targeted Ruff check on `src/refinement`, these five tests, `src/__init__.py` and four refinement/validation scripts passed; formatting on 23 Python files passed; `uv lock --check` and `git diff --check` passed. Unscoped `uv run --no-sync ruff check` returned **1,943 pre-existing findings** under vendored `src/reconstruction/deps`; full-repository Ruff is not clean.
+
+### Earlier multi-view refinement session (historical machine)
+
+- Created `fix/recon-mv-refinement`, implemented separate `src/refinement/` APIs,
+  `refine_multiview.py` / `namma-refine`, actual-PLY inspection, documentation and
+  meaningful analytic optimizer/geometry tests. Full scene inference artifacts remain
+  separate. No source captures, preprocessing selections or section predictions changed.
+- Historical real Coorg learned graph: 660 candidates, 252 supported pairs, 29,409 tracks and
+  78,861 observations. Whole tracks are split train/validation/test. First-pass test
+  median/p90 disagreement improves 0.014908/0.055694 → 0.002722/0.012388; reprojection
+  median/p90 improves 5.399/23.305 → 0.827/2.272 model pixels. Actual source-pixel
+  clouds show significant entrance regression: these numerical improvements do not
+  establish a good scene. User confirms severe multiple entrance layers and improved
+  wall behind the person.
+- Historical first-pass graph had eight anchored groups, including three unsupported views.
+  Independent entrance window/ceiling groups remain a central weakness. Sparse
+  texture anchors and a dense initialization-displacement prior were tested, exported
+  and inspected, with persistent entrance layering. A first real LoFTR experiment
+  at 0.9 confidence accepted no additional observations. A revised 0.5-confidence,
+  reciprocal, broader cross-group matcher was not yet run on that historical machine;
+  it has since run on the current machine as documented above.
+- Historical outputs were not transferred; the current baseline was regenerated.
+- The historical machine ran `OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 uv run --no-sync pytest tests/test_refinement.py tests/reconstruction -q`:
+  **57 passed**. Current-machine checks are listed above.
+
+### Fresh Coorg execution and full-duration capture review
+
+- **Recorded `25-10-26 23:17:26 IST`:** Recreated the missing local section outputs
+  using the current four 36-view + four 24-view configuration at padded 518×518,
+  bfloat16. The first command timed out after four completed sections; resumed
+  their checked caches and completed the tail. Installed the already-declared
+  alignment extra after a missing-SciPy error, then reran real alignment, revisit
+  verification, ICP evaluation, export and benchmarking successfully.
+- Final cloud again has **999,971 points from all 161 frames**. All seven primary
+  handoffs pass. Independent identical-support median/p90 disagreement is
+  **0.231584/0.816671 → 0.014350/0.061621** (93.8% median reduction). Actual PLY/NPZ
+  equality, connected graph and camera/depth integrity checks pass.
+- Visually inspected actual-PLY multi-angle RGB/section views and orthogonal/local
+  diagnostics. Decoded all **12,907** original frames and inspected **216** upright
+  one-second samples across the complete **215.44 s** video, all keyframe sheets,
+  **20** camera comparisons (also excluding each query frame), and **16**
+  confidence-removal/export-pixel comparisons. This is full-duration sampling,
+  not viewing every source frame or interactive GUI inspection.
+- **Newly localized issues:** TV, backing panel and console are badly incomplete
+  despite clear 115–119 s capture; confidence filtering removes connected portions.
+  Glass dining tabletop and thin furniture are also heavily lost. Entrance wall,
+  door/window and upper trim remain bowed/layered. Floors/shell remain incomplete;
+  global display tilt alone is not evidence of physical floor distortion.
+- **Internal error:** Same-owner-section frames 112/113 (**160.192/162.207 s**)
+  have **366** independent matched observations with normalized median/p90
+  **0.2361/0.3550**. This local failure remains despite good pooled/handoff metrics.
+- **Separate sources of sparsity:** Median/max keyframe gap is **1.516/2.016 s**;
+  selected temporal coverage is complete but surface coverage/baseline is uneven.
+  Each frame exports **6,211 pixels**, only **4.08%** of its content grid. Flattened
+  evenly spaced pixel sampling produces visible patterned gaps independently of
+  keyframe extraction. No denser-keyframe causal ablation was performed.
+- Detailed findings, source-time references and diagnostic reproduction script:
+  `outputs/coorg_bnb/section_alignment/inspection/REVIEW.md`. Start with
+  `missing_surfaces_evidence.jpg`, `section_colored_views.jpg`,
+  `camera_comparison_08.jpg` and the six `full_video_*.jpg` sheets in that directory.
+  No application code changed and no tests were added/run for this execution review.
 - **Timestamp:** `30-10-26 10:30:00 IST` (outcome 11:10)
 - **Decision:** Show each room from inside with a look-around that turns only through
   directions filmed from its standing point. Supersample tour renders. Keep the
@@ -582,6 +714,10 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 
 ## Blockers
 
+- Whole-scene multi-view refinement is not qualitatively acceptable: distinct
+  entrance/upper-wall layers and holes persist. Follow the checklist and visual
+  acceptance criteria in [REFINEMENT.md](REFINEMENT.md); improved held-out metrics
+  are insufficient for acceptance.
 - Coorg's dining wing (≈162–215 s) has no image-verifiable loop to earlier rooms, so its
   ≈30° yaw offset and the resulting TV-wall interpenetration cannot be closed from this
   capture. A recapture that walks back from the dining room into the living room is needed,
