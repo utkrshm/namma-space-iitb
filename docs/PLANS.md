@@ -73,6 +73,10 @@ Record substantive decisions and their implementation steps here before executio
     MVSAnywhere depth the same frames join the window's plane (match −0.01). SfM
     support around the plane separates the two only weakly (3% vs 7–10%); not used.
   - Direction: MVSAnywhere depth + fixed carving as the default once new_home confirms.
+  - Other switches (held-out PSNR vs current default; vyas_room / m-block): bilateral grid
+    −3.9 / −2.3 dB (renders wash out and blur; even colour-corrected PSNR falls ~7 dB):
+    keep off. Free-space check (transients) −0.04 dB / not run: neutral. Plane prior
+    +0.11 / −0.16 dB: neutral for images; judged on geometry (queue 3).
 
 ## 04-11-26 05:39:03 IST — spacegen: no close-ups in look-arounds or at the ends of the walk
 
