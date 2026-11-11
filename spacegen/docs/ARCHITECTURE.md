@@ -1,0 +1,90 @@
+# spacegen architecture
+
+```
+video / images
+   │ ingest      frames/{images, frames.json, selection.png}
+   ▼
+   │ sfm         sfm/{features, reference, sparse, undistorted, report.json}
+   ▼
+   │ depth       depth/<stem>.npy, alignment.json      (monocular inverse depth + fit to SfM)
+   │ mvs         depth/mvs/<stem>.npy, mvs.json         (plane-sweep stereo, checked across views)
+   ▼
+   │ reslice     reslice/{preview, audit, images, extra.json}   (videos: extra frames where weak)
+   ▼
+   │ splat       splat/{scene.ply, cameras.json, metrics.json, checkpoint.pt}
+   │             blocks/<k>/ + blocks/merged.ply         (large captures only)
+   ▼
+   │ audit       audit/{audit.json, sheet.jpg, timeline.png}
+   ▼
+   │ fill        scene_frame.json, fill/{scene.ply, fill.json, probes/}
+   ▼
+   │ tour        tour/{tour.mp4, tour.json}
+   ▼
+   │ demo        demo/{demo.mp4, demo.json}
+   ▼
+report.json, log.txt
+```
+
+`spacegen.pipeline.run` calls the stages in order. A stage whose output exists is
+skipped, so runs resume. `audit.json` and `fill/fill.json` carry `made_from` (size and
+mtime of `splat/scene.ply`, `contracts.file_stamp`): after a retrain they are redone, and
+tour and demo render `fill/scene.ply` only when it matches the current splat.
+
+## Conventions
+
+These are also in `spacegen/contracts.py`.
+
+- **World:** the SfM frame, in arbitrary units. `scene_frame.json` adds a rotation to a
+  gravity-aligned frame (z up, floor at z = 0) and the length unit *camera height*. Its
+  area camera indices count all cameras of `splat/cameras.json` (training and held-out),
+  in order; `scene_frame.run_frame` reads it and remakes a file counted otherwise.
+- **Camera:** OpenCV axes (x right, y down, z forward). `world_to_camera` is 4×4.
+  Intrinsics refer to the stated width × height, with integer pixel centres.
+- **COLMAP:** pixel centres at (0.5, 0.5); `sfm.solve.load_solution` converts them.
+- **gsplat:** samples at (u + ½, v + ½); `splat.model.render` converts at the boundary.
+  Every render goes through `splat.raster.rasterization`: gsplat for CUDA tensors, and
+  for CPU tensors a PyTorch rasterizer with gsplat's rules (projection from
+  `gsplat.cuda._torch_impl`, alpha ≤ 0.999, pairs below 1/255 skipped, stop before
+  transmittance 1e-4). Tours, demos, support maps and audits therefore run on a CPU model,
+  slowly (`scripts/cpu_preview.py`); training needs CUDA.
+- **Files a resumed run reuses** (per-image caches, `frames.json`, `alignment.json`,
+  reports, checkpoints) are written through a temporary file and renamed into place
+  (`contracts.write_atomic`, `splat.model.write_json`), so a kill never leaves a
+  truncated file that a later run trusts.
+
+## Stage contracts
+
+| Stage | Module | Input | Output |
+| --- | --- | --- | --- |
+| ingest | `ingest.py` | video file or image folder | `frames.json`: `name`, `index`, `position`, `timestamp_s`, `sharpness`, `width`, `height`. Images are upright, long side ≤ `ingest.max_long_side`. |
+| sfm | `sfm/` | `frames/` | `undistorted/{images,sparse}`: COLMAP PINHOLE model of the largest reconstruction. `report.json` covers pairs, loop check, registration and reprojection error. `load_solution` returns `Solution` (cameras in capture order, image paths, points, colours, per-point views, frame records). |
+| depth | `depth.py` | undistorted images, `Solution` | `depth/<stem>.npy`: float16 relative inverse depth at 1/`depth.downscale` resolution. `depth/alignment.json`: per image stem, `a`, `b` with inverse depth in SfM units = a · mono + b (fitted to the SfM points the image observes; images with fewer than 30 points or a median relative error above 15% have no entry). |
+| mvs | `mvs.py` | undistorted images, `Solution`, `depth/` | `depth/mvs/<stem>.npy`: float16 z-depth in SfM units on the monocular depth grid, 0 where not measured. Plane sweep over the image's SfM depth range with window NCC against up to 6 source views (best half voting), kept where ≥ 2 source depth maps agree (1 px, 1%). `mvs.json`: per image, measured share, sources and the median difference to the fitted monocular depth. Runs inside the `depth` stage. |
+| reslice | `reslice.py`, `audit.py` | `Solution`, depth, the video | Videos only. A `audit.preview_steps` splat in `reslice/preview/`, its audit in `reslice/audit/`. Weak segments get frames at `motion_step / audit.density` (not within half a step of a held-out frame), undistorted with an exact remap of the solved lens and registered by PnP (ALIKED + LightGlue to the segment's two training cameras, lifted with MVS or preview depth). `extra.json` lists each with `registered`, `inliers` and `camera`; `images/` holds the kept ones. Their monocular depth is fitted to the preview's depth and added to `depth/alignment.json`. `run_solution(run)` merges them into the `Solution` in capture order; they only ever train. |
+| splat | `splat_stage.py`, `splat/`, `partition.py` | `Solution` (with extra frames), depth | `scene.ply` (3DGS layout, SH degree 3), `cameras.json` (refined train poses; `split` = train/val), `metrics.json` (held-out PSNR/SSIM/LPIPS, `psnr_cc` after an affine colour fit to the view itself, and `psnr_nb` after the colour map blended from the neighbouring training cameras, as tours render it), `checkpoint.pt` (including per-image `corrections`; mid-run checkpoints, every `checkpoint_every` steps, also hold the optimizer state, so a killed run of the same configuration continues from there). Training uses MVS depth where measured (full weight) and the fitted monocular depth elsewhere (metric depth, `depth/metric/`, for surfaces nearer than the image's SfM points) as an L1 prior on alpha-weighted inverse depth over every pixel (texture-weighted) and a normal prior on textureless pixels, both decaying over the whole run; Pearson correlation for images without a fit. 30% of the steps train the view with the largest recent error (`hard_view_share`), so surfaces seen in few frames fill in. With `transient_views` > 0, `transients.find_transients` first writes `depth/transient/<stem>.npy` (uint8, depth-map grid) and `transient.json`. It flags pixels whose depth-target point at least that many training views see through, at least `transient_share` of those that see it (moving content such as a door that swings shut, or a wrong depth). Training gives flagged pixels the capture's own colour (no photometric loss or hard-view error) and no depth target, and seed points from them are dropped. Seeds: SfM points, MVS points and *gap* seeds (fitted monocular depth confirmed by neighbouring frames, where MVS measured nothing: near blank surfaces such as door leaves). **Reflections** (`reflectors.py`, `splat/reflect.py`): reflector planes are windows, glass doors and mirrors found by an ADE20K segmenter (the floor too when `floor_reflector` is on; off by default), each fitted to the depth around its region (`depth/reflectors.json`, `reflectors.jpg`). The image is T + Σ S_k·Fresnel·R_k, with R_k the scene mirrored across plane k (half resolution) and S_k a learned per-Gaussian strength near the plane. `scene.ply` then carries `reflect_<k>` logits and `scene.reflectors.json` the planes; standard viewers ignore both and show the scene without reflections. Points and depth targets *seen through* a floor or mirror (the line of sight from a camera on its front side crosses the plane inside its bounds) are dropped as reflections; a real room behind a mirror's wall, filmed from its own side, keeps them. |
+| audit | `audit.py` | `splat/` | `audit.json`: held-out views (PSNR after an affine colour fit), segments between consecutive training cameras (the interpolated in-between view's unrendered and unmeasured shares, turn, held-out views, dropped frames, `reasons`), and probe views (yaw ±30°, pitch ±15°, steps of 0.25 camera heights) with mean shares per kind. `sheet.jpg`: the worst views of each kind. `timeline.png`: checks along the video. |
+| fill | `fill.py`, `support.py`, `scene_frame.py` | `splat/`, `sfm/` | `fill/scene.ply` adds `filled` (u1) and `support_0/1` (u32) properties. `fill.json` gives probes, hole shares before and after, generated share, and held-out scores after filling. |
+| tour | `tour.py` | `fill/` or `splat/`, `scene_frame.json` | `tour.mp4` (H.264 yuv420p, `tour.width` × `tour.height`) and `tour.json` (sections; per section, the mean shares of unrendered (alpha < 0.5), unmeasured and near-camera pixels). Look-arounds sweep only the yaw range filmed by capture cameras within `tour.look_radius` of the standing point, at their median tilt; every 5° view is checked first (`tour.max_unmeasured`, `tour.max_unrendered`, and a median depth of at least `tour.min_view_depth` camera heights, so no close-up of a wall or shelf) and only the longest passing arc is shown; up to `tour.look_candidates` standing points (≥ 0.25 camera heights apart) are tried, else the area is skipped (`skipped` in `tour.json` lists each candidate's passing sweep and median shares). The overview (and the demo's build-up) is framed on what the cutaway keeps (`framing_distance`: 98% of its opaque Gaussians inside the frame from every orbit angle). The walkthrough (and the demo's highlight clips) follow `WalkPath`: walking pace, slowed to `max_turn_deg_per_s` where the capture turned on the spot, tilt at most 35° down, without a start or end looking more than 45° down. The walkthrough also leaves out a close-up at either end (`walk_span`: views nearer than `min_view_depth` or more than `walk_end_max_unmeasured` unmeasured, within the first and last quarter; `start_seconds`/`end_seconds` in `tour.json`). The overview keeps what lies under the floor (a glossy floor is half-transparent over a mirrored room). Look-arounds, the walkthrough and the demo's clips render with the capture's own exposure near each view (`exposure.CaptureExposure`): the training colour maps from `splat/checkpoint.pt`, blended by camera distance (`exposure_radius`, camera heights) and direction (`exposure_cone_deg`), smoothed over 0.25 s, and the identity map far from every capture camera. |
+| demo | `demo.py` | as tour | `demo.mp4`: a top-down build-up in which each Gaussian appears at the first capture camera that sees it, with the path and current frustum drawn, then the highlight clips with the best min-over-clip score over 7 moments (sharpness × rendered⁴ × measured²). Generated Gaussians are left out of the build-up. `demo.turns` adds 360° turns for a filled model. `demo.json` lists the clips (`start_seconds` along the `WalkPath`) and scores. |
+
+## Held-out split
+
+Every 8th chosen frame (`frames.json` `position % 8 == 0`) is held out and never trained
+on. For image folders this is the standard 3DGS split. Unregistered frames do not shift
+it.
+
+## Large captures
+
+When there are more training images than `partition.max_images_per_block`, cameras are
+clustered by position (k-means). Each block trains on its own cameras plus cameras that
+see at least `partition.overlap` of its points. Gaussians go to the block whose own
+cameras see them best (Σ 1/depth²). The merged model is fine-tuned on every image at
+full resolution.
+
+## Marking generated content
+
+`support` is a 64-bit mask over 64 Fibonacci directions: from which directions training
+cameras saw each Gaussian with at least 0.5 px of weight. `filled` = 1 marks Gaussians
+seeded from inpainted probe views. For any camera, `support.support_map` renders the
+share of each pixel's weight that comes from Gaussians measured from a nearby direction.
+`fill.measured_share` reports unrendered, measured and generated-or-unsupported shares.
