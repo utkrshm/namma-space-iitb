@@ -14,7 +14,7 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
-## 11-11-26 18:10:00 IST — spacegen: mirrors and glass as real surfaces (any video)
+## 11-11-26 16:55:00 IST — spacegen: mirrors and glass as real surfaces (any video)
 
 - **Status:** adopted for testing (branch `feat/r2-glass-mirrors`, a worktree kept apart
   from the branch-unification work); defaults switch only after the A/B tests below.
