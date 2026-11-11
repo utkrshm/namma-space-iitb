@@ -102,7 +102,12 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
 
         lengths = np.array([len(views) for views in solution.point_views])
         owner = np.repeat(np.arange(len(lengths)), lengths)
-        views = np.concatenate(solution.point_views) if len(owner) else np.zeros(0, int)
+        # An empty view list makes the concatenation float; indices must stay integers.
+        views = (
+            np.concatenate(solution.point_views).astype(np.int64)
+            if len(owner)
+            else np.zeros(0, int)
+        )
         centres = np.stack([camera.centre for camera in solution.cameras])
         through = seen_through_opaque(
             torch.from_numpy(solution.points[owner]).float(),
