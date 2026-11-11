@@ -27,13 +27,18 @@ namma-view-splat = "src.splatting.viewer:main"
 [project.optional-dependencies]
 splatting = [
     "gsplat==1.5.3",
+    "setuptools>=75,<81",
     "torch>=2.4,<3",
     "scipy>=1.14,<2",
     "plyfile>=1.1,<2",
 ]
 splatting-viewer = [
     "namma-space-iitb[splatting]",
-    "viser>=1.0,<2",
+    "viser==1.1.1",
+]
+splatting-server = [
+    "namma-space-iitb[splatting-viewer]",
+    "torch==2.5.1+cu121",
 ]
 revisits = [
     "lightglue",
@@ -51,6 +56,15 @@ line-length = 100
 
 [tool.uv.sources]
 lightglue = { git = "https://github.com/cvg/LightGlue" }
+torch = { index = "pytorch-cu121", extra = "splatting-server" }
+
+[[tool.uv.index]]
+name = "pytorch-cu121"
+url = "https://download.pytorch.org/whl/cu121"
+explicit = true
+
+[tool.uv]
+conflicts = [[{ extra = "splatting-server" }, { extra = "revisits" }]]
 
 [dependency-groups]
 dev = [

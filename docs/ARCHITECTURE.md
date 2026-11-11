@@ -209,19 +209,40 @@ Reconstruction combines the estimated observations into a coherent scene represe
 
 Gaussian splatting represents the scene using 3D Gaussian primitives whose appearance is fitted to captured images using estimated cameras. Rendering these primitives supports views from positions other than the original capture viewpoints. Its role is to provide the visual appearance of the digital twin.
 
+The follow-up adapters, checkpoint continuation and corrected navigation described
+in this subsection are historical local experiments, not committed implementation;
+see [source availability](STATE.md#historical-experiment-preservation).
+
 The authored implementation is `src/splatting`. Its handoff is a schema-1 JSON
 manifest referencing aligned RGB images, decoded camera-head intrinsics and
-world-to-camera poses, refined camera-Z depth and refined world-space point maps.
+world-to-camera poses, aligned camera-Z depth and world-space point maps (refined
+upstream when available). The `prepare_section_export` adapter also accepts saved
+section-export NPZ observations, preserving their exact sparse point/pixel sampling,
+owner-section RGB/padding masks, cameras and source pixel transforms. Missing geometry
+is NaN; RGB supervision remains dense over valid pixels. The baseline and larger-budget
+export therefore keep distinct geometry rather than sharing identical dense seeds.
+`prepare_reconstruction` adapts a single joint VGGT prediction archive (as used by
+Room M Block), retaining decoded cameras and depth-unprojected world points, with
+per-view confidence filtering applied only to geometry, not RGB supervision.
 It preserves source frame IDs, timestamps, image transforms and scene units.
 Training-only point fusion initializes Gaussians; fixed-camera RGB/SSIM and depth
 optimization uses gsplat with budgeted adaptive refinement. Checkpoints retain
 optimizer/refinement/RNG state; standard Gaussian PLY retains all SH coefficients.
+An explicit `continue_from` handoff can fork a completed checkpoint into a fresh
+output with only its total step count increased. It retains the original schedule
+horizon and terminal rates, optimizer/refinement/RNG state and input/runtime checks;
+the original output remains available for quality comparison.
 
 `src/rendering` supplies the shared differentiable RGB/alpha/camera-Z renderer.
 The root scripts `train_gaussian_splat.py`, `render_gaussian_splat.py` and
 `view_gaussian_splat.py` train, render posed views and launch a Python/Viser viewer.
-All execution targets the development server. No reconstruction or visual-quality
-verification has been performed for this stage yet. The exact schema, commands,
+The viewer derives movement speed, orbit targets and distance bounds from scene
+scale. A per-client JavaScript keyboard bridge for pinned Viser 1.1.1 integrates
+held-key time separately from render-frame deltas, preventing large idle/low-FPS
+jumps, with speed/reset controls. Geometry stays in its original coordinate frame.
+All execution targets the development server. Real CUDA tests, actual-capture runs,
+preview review and real Chrome keyboard navigation are verified as recorded in
+[STATE.md](STATE.md); held-out reconstruction artifacts remain. The exact schema, commands,
 configuration and verification procedure are in [SPLATTING.md](SPLATTING.md).
 
 ### Scene geometry: mesh / TSDF
