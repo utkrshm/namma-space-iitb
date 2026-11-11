@@ -137,7 +137,7 @@ The capture Standard Operating Procedure guides how a person records an indoor s
 
 ## 2. Video ingestion and preprocessing
 
-This stage decodes the video and extracts frames while preserving their source identity and timing. Quality filtering identifies unusable observations, such as severely blurred frames. Keyframe selection reduces redundant views while retaining useful coverage and connections between parts of the scene. This stage is frozen after verification on the supplied captures.
+This stage decodes the video and extracts frames while preserving their source identity and timing. Quality filtering identifies unusable observations, such as severely blurred frames. Keyframe selection reduces redundant views while retaining useful coverage and connections between parts of the scene. This stage is the current implementation focus.
 
 The stage is model-independent: it does not resize, reorder or group frames for a particular reconstruction model. The default input is one continuous video per venue with deliberate revisits; short patch clips may be added. The package is `src/preprocessing`, and its public entry point is `preprocess_capture(clips, output_dir, config=None, resume=True)`. Thresholds are in `configs/preprocessing.toml`.
 
@@ -201,91 +201,9 @@ The geometric front end estimates spatial information from the selected images. 
 
 VGGT and VGGT-Ω are examples shown in the diagram. The available predictions, and whether point maps or tracks are produced directly or derived separately, depend on the selected method.
 
-### Implemented VGGT interface
-
-`src/reconstruction/` provides `VGGTInference`, with explicit `load()`, reusable
-`predict()` and `unload()` methods. Each call jointly infers one image or an ordered
-sequence representing one scene on a CUDA GPU with sufficient memory. Both captures
-have run on the RTX A4000 machine; settings and limitations are recorded in
-[Project state](STATE.md). Torch, weights and Open3D are loaded lazily.
-
-`load_preprocessed_frames()` consumes the frozen `load_result()` handoff, defaults
-to geometry frames, and orders views by clip then source PTS. Model-specific
-preparation resizes and pads without cropping. Frame IDs, timestamps, selected-frame
-rotation metadata, valid-image masks and pixel-centre transforms are retained.
-`reconstruct_preprocessed()` passes those views jointly to VGGT; graph optimization
-and independent-chunk alignment are not part of this adapter.
-
-The CPU `ReconstructionResult` includes model-grid RGB, depth/confidence, camera
-encodings and decoded matrices, direct point maps/confidence, depth-derived world
-points and optional tracks/visibility/confidence. OpenCV extrinsics map world to
-camera (`X_cam = R X_world + t`); inverse poses and upright-source intrinsics are
-also supplied. Geometry uses arbitrary scene units, not metric scale.
-
-The root script `get_recon.py` and `namma-reconstruct` entry point save processed
-arrays/provenance and a filtered RGB point cloud under
-`outputs/<capture_id>/reconstruction/`. Open3D exports and displays the cloud.
-`--no-view` supports headless GPU export; `--view existing.ply` and standalone
-`view_point_cloud.py PATH.ply` view saved geometry without model loading.
-Array shapes, preparation and commands are documented in
-[Running VGGT reconstruction](RECONSTRUCTION.md).
-
-### Optional floor-plane postprocessing
-
-`src/reconstruction/floor.py` and root `align_floor.py` provide a separate
-`floor_aligned/` export. A pretrained semantic model identifies floor/rug pixels;
-confidence-filtered world observations support robust scene/local floor planes.
-Global rigid leveling establishes Z-up/floor Z=0. Optional per-view rigid
-floor constraints assume one flat floor, interpolating plane estimates when the
-floor is unseen. This does not perform bundle adjustment, metric calibration or
-general multi-view registration. The original reconstruction remains in its original
-frame; aligned clouds, per-frame transforms and adjusted cameras are explicit
-separate artifacts. See [floor detection and alignment](RECONSTRUCTION.md#floor-detection-and-alignment).
-
-### Overlapping high-resolution section alignment
-
-`src/reconstruction/sections.py` adds an explicit alternative to whole-capture joint
-inference. It reconstructs overlapping source-frame windows sequentially, records
-GPU peak memory and cache provenance, and retains each window's original predictions.
-`section_registration.py` estimates positive-scale, proper-rotation Sim(3) transforms
-from identical source-frame/model-pixel observations using balanced RANSAC and robust
-weighted refinement, with tolerance scaled by camera-to-observation distance.
-Independent whole interior overlap frames validate each connection; shared endpoint
-views remain separate stress diagnostics and are excluded from fitting.
-`section_benchmark.py` revalidates image revisits and their spatially distributed 3D
-support before they become graph constraints. The first section fixes the gauge;
-robust global optimization jointly estimates section-local-to-global similarities.
-
-`section_evaluation.py` tests multiscale robust point-to-plane ICP at the established
-scale. A correction is applied only when exact held-out correspondences improve and
-absolute section-support checks still pass. The optimized graph is checked again
-on held-out overlaps. This is section-level registration, not per-frame bundle
-adjustment: internally inconsistent views can remain within an accepted section.
-
-The root `align_sections.py` orchestrates inference and alignment; separate
-`validate_section_alignment.py` and `inspect_section_alignment.py` provide real
-image-feature comparison against the original reconstruction and headless inspection
-of the saved PLY. Coorg execution writes exclusively under
-`outputs/coorg_bnb/section_alignment/`. Every source frame contributes observations
-from one owner section, selected by distance from section boundaries. No spatial
-observation fusion is performed. Original preprocessing and reconstruction artifacts
-remain separate. See [section alignment](RECONSTRUCTION.md#high-resolution-section-alignment).
-
-At this boundary, `X_global = s R X_section + t`, in arbitrary scene units.
-Camera centers receive the similarity; camera orientations receive only `R`, and
-camera z-depth receives `s`. Exported inverse extrinsics therefore remain rigid.
-Each point retains source frame index, model-pixel identity, confidence and owner
-section; source timestamps/rotations/image transforms remain in the manifest and
-per-section metadata. The PLY contains XYZ/RGB; its NPZ companion carries provenance.
-
 ## 4. Geometric reconstruction
 
 Reconstruction combines the estimated observations into a coherent scene representation. It aligns and fuses points, removes inconsistent observations, estimates surfaces and generates geometry suitable for downstream use. The visual representation and the geometry used for spatial reasoning serve different purposes.
-
-The implemented previews concatenate confidence-filtered observations in VGGT's joint
-scene frame or the explicitly optimized section frame, excluding padded/invalid
-geometry and optionally limiting the point count. They are point-cloud previews,
-not fused surfaces or navigation meshes.
 
 ### Photorealistic representation: 3D Gaussian splatting
 
