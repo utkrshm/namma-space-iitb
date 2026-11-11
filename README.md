@@ -1,3 +1,5 @@
+This branch contains an archive of all the experiments till date, for the final submission code for Round 1, please checkout the `r1-submission` branch.
+
 # Namma Space Challenge
 
 This is a repository to build a pipeline that converts smartphone captures of indoor spaces into photorealistic 3D digital twins with web exploration, POI search and obstacle-aware navigation.
