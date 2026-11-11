@@ -7,9 +7,12 @@ MirrorGaussian (Liu et al., ECCV 2024), anything a training camera sees *through
 opaque reflector is a reflection, not geometry:
 
 - `Carver.virtual`: Gaussians that some training camera sees through an opaque plane
-  inside its bounds (`reflect.seen_through_opaque`). A Gaussian that a camera on the
-  plane's far side has in view is real (a room behind the mirror's wall, filmed from its
-  own side) and is kept.
+  inside its bounds (`reflect.seen_through_each`). A Gaussian that a camera on *that*
+  plane's far side actually sees (in its view and not hidden behind nearer surfaces, by
+  its rendered depth) is real (a room behind the mirror's wall, filmed from its own side)
+  and is kept. Visibility is tested per plane and with depth: a door mirror whose plane
+  cuts through the room puts many cameras "behind" it, and a plain frustum test let
+  those cameras protect the room seen through every other mirror.
 - During training, virtual Gaussians get a dead opacity at every refinement step, so
   MCMC relocates them; at the end they are removed.
 - `mirror_surface`: flat Gaussians on each mirror's rectangle with a high reflection
@@ -30,13 +33,19 @@ import math
 import numpy as np
 import torch
 
-from .model import SH_C0, GaussianModel
-from .reflect import INITIAL_LOGIT, seen_through_opaque
+from .model import SH_C0, GaussianModel, render
+from .reflect import INITIAL_LOGIT, seen_through_each, seen_through_opaque
 
 # Reflection logit of the mirror-surface Gaussians for their own plane (sigmoid ≈ 0.88).
 SURFACE_LOGIT = 2.0
 # Base colour of a mirror surface (the glass itself is dark; the layer adds the image).
 SURFACE_GREY = 0.15
+# Far-side cameras per plane used to keep real Gaussians (evenly spaced), the long side
+# of their depth renders in pixels, and how far behind the rendered depth a Gaussian
+# still counts as seen (relative).
+FAR_CAMERAS = 48
+FAR_LONG_SIDE = 160
+FAR_DEPTH_SLACK = 0.1
 
 
 def _quaternion(rotation: np.ndarray) -> np.ndarray:
@@ -113,30 +122,42 @@ class Carver:
         centres = np.stack([cameras[i].centre for i in train_indices])
         self.eyes = torch.tensor(centres, dtype=torch.float32, device=device)
         side = self.eyes @ planes[:, :3].T + planes[:, 3]  # [C,K]
-        # Cameras behind an opaque plane (inside its extent) see the real room there.
-        behind = (side < -reflectors["tau"]) & reflectors["opaque"]
-        far_side = behind.any(-1).nonzero()[:, 0].tolist()
-        self.far_cameras = [cameras[train_indices[i]] for i in far_side]
+        # Per plane: the training cameras behind it, which may see a real room there.
+        behind = ((side < -reflectors["tau"]) & reflectors["opaque"]).cpu().numpy()
+        self.far_cameras = []
+        for plane in range(len(planes)):
+            found = np.flatnonzero(behind[:, plane])
+            if len(found) > FAR_CAMERAS:
+                found = found[np.linspace(0, len(found) - 1, FAR_CAMERAS).round().astype(int)]
+            self.far_cameras.append([_small(cameras[train_indices[i]]) for i in found])
         self.active = bool(reflectors["opaque"].any())
 
     @torch.no_grad()
     def virtual(self, model: GaussianModel, eyes: torch.Tensor | None = None) -> torch.Tensor:
         """[N] bool: seen through an opaque reflector from one of ``eyes`` (all training
-        camera centres when None) and not in view of a camera on the far side."""
+        camera centres when None) and not seen by a camera on that plane's far side."""
         means = model.params["means"].detach()
-        found = torch.zeros(len(means), dtype=torch.bool, device=means.device)
         if not self.active:
-            return found
+            return torch.zeros(len(means), dtype=torch.bool, device=means.device)
         eyes = self.eyes if eyes is None else eyes
+        found = torch.zeros(
+            (len(means), len(self.far_cameras)), dtype=torch.bool, device=means.device
+        )
         for eye in eyes:
-            found |= seen_through_opaque(means, eye, self.reflectors)
-        if found.any() and self.far_cameras:
-            candidates = found.nonzero()[:, 0]
+            found |= seen_through_each(means, eye, self.reflectors)
+
+        depths = {}  # rendered once per far camera
+        for plane, far in enumerate(self.far_cameras):
+            candidates = found[:, plane].nonzero()[:, 0]
+            if not far or not len(candidates):
+                continue
             seen = torch.zeros(len(candidates), dtype=torch.bool, device=means.device)
-            for camera in self.far_cameras:
-                seen |= _in_view(means[candidates], camera)
-            found[candidates[seen]] = False
-        return found
+            for camera in far:
+                if id(camera) not in depths:
+                    depths[id(camera)] = _depth(model, camera)
+                seen |= _sees(means[candidates], camera, *depths[id(camera)])
+            found[candidates[seen], plane] = False
+        return found.any(-1)
 
     @torch.no_grad()
     def kill(self, model: GaussianModel, min_opacity: float, rng: np.random.Generator, eyes=16):
@@ -150,6 +171,41 @@ class Carver:
             dead = math.log(min_opacity / 2 / (1 - min_opacity / 2))
             model.params["opacities"][found] = dead
         return int(found.sum())
+
+
+def _small(camera):
+    scale = FAR_LONG_SIDE / max(camera.width, camera.height)
+    if scale >= 1:
+        return camera
+    return camera.resized(round(camera.width * scale), round(camera.height * scale))
+
+
+def _depth(model: GaussianModel, camera) -> tuple[torch.Tensor, torch.Tensor]:
+    """Rendered expected depth and alpha of the plain model (no reflection pass)."""
+    device = model.device
+    world_to_camera = torch.tensor(camera.world_to_camera, dtype=torch.float32, device=device)
+    k = torch.tensor(camera.intrinsics, dtype=torch.float32, device=device)
+    blank = torch.zeros((model.count, 1), device=device)
+    _, depth, alpha, _ = render(
+        model, world_to_camera, k, camera.width, camera.height, colors=blank
+    )
+    return depth, alpha
+
+
+def _sees(points: torch.Tensor, camera, depth: torch.Tensor, alpha: torch.Tensor):
+    """[N]: in the camera's view and not behind the rendered surface there (pixels the
+    render leaves mostly empty count as seen)."""
+    inside = _in_view(points, camera)
+    world_to_camera = torch.tensor(
+        camera.world_to_camera, dtype=torch.float32, device=points.device
+    )
+    k = torch.tensor(camera.intrinsics, dtype=torch.float32, device=points.device)
+    local = points @ world_to_camera[:3, :3].T + world_to_camera[:3, 3]
+    z = local[:, 2].clamp_min(1e-6)
+    x = (local[:, 0] / z * k[0, 0] + k[0, 2]).round().long().clamp(0, camera.width - 1)
+    y = (local[:, 1] / z * k[1, 1] + k[1, 2]).round().long().clamp(0, camera.height - 1)
+    surface, cover = depth[y, x], alpha[y, x]
+    return inside & ((cover < 0.5) | (z <= surface * (1 + FAR_DEPTH_SLACK)))
 
 
 def _in_view(points: torch.Tensor, camera) -> torch.Tensor:

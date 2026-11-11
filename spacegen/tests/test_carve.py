@@ -159,6 +159,23 @@ def test_carver_flags_only_what_is_seen_through_the_mirror():
     carver = Carver(planes, [*cameras, behind], list(range(11)), "cuda")
     assert carver.virtual(GaussianModel(tensors, 0).cuda()).tolist() == [False] * 4
 
+    # ... but not when a wall between them hides it from that camera.
+    wall = discs(np.array([[0.0, 2.0, 1.0]]), np.full((1, 3), 0.5), 1.0, normal_axis=1)
+    walled = GaussianModel({k: torch.cat((tensors[k], wall[k])) for k in tensors}, 0).cuda()
+    assert carver.virtual(walled).tolist() == [True, False, False, False, False]
+
+    # A camera behind another mirror's plane does not keep what this mirror shows.
+    other = reflectors()
+    other["planes"].append([-1.0, 0.0, 0.0, 2.0])  # x = 2, facing the room
+    other["axes"].append([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    other["bounds"].append([-1.0, 1.0, 0.0, 2.0])
+    other["kinds"].append("mirror")
+    other["opaque"].append(True)
+    two = reflectors_from_dict(other, "cuda")
+    side = camera_at((3.0, -1.0, 1.0), (0.0, 1.0, 1.0), name="side")  # behind x = 2 only
+    carver = Carver(two, [*cameras, side], list(range(11)), "cuda")
+    assert carver.virtual(GaussianModel(tensors, 0).cuda()).tolist()[:2] == [True, False]
+
     # A see-through window is never carved.
     window = reflectors_from_dict(reflectors("windowpane", opaque=False), "cuda")
     assert (

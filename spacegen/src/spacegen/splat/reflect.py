@@ -120,6 +120,11 @@ def seen_through_opaque(points: torch.Tensor, eyes: torch.Tensor, reflectors: di
     floor or mirror and the line of sight crosses that plane inside its bounds: a
     reflection seen as a room behind the mirror, not a real surface. A real room behind
     the mirror's wall, filmed from its own side, does not count."""
+    return seen_through_each(points, eyes, reflectors).any(-1)
+
+
+def seen_through_each(points: torch.Tensor, eyes: torch.Tensor, reflectors: dict) -> torch.Tensor:
+    """[N,K]: `seen_through_opaque`, plane by plane."""
     planes, axes, bounds = reflectors["planes"], reflectors["axes"], reflectors["bounds"]
     eyes = eyes.expand_as(points)
     eye_side = eyes @ planes[:, :3].T + planes[:, 3]
@@ -130,7 +135,7 @@ def seen_through_opaque(points: torch.Tensor, eyes: torch.Tensor, reflectors: di
     u = torch.einsum("nkc,kc->nk", hit, axes[:, 0])
     v = torch.einsum("nkc,kc->nk", hit, axes[:, 1])
     inside = (u >= bounds[:, 0]) & (u <= bounds[:, 1]) & (v >= bounds[:, 2]) & (v <= bounds[:, 3])
-    return (crossing & inside & reflectors["opaque"]).any(-1)
+    return crossing & inside & reflectors["opaque"]
 
 
 def quat_multiply(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
