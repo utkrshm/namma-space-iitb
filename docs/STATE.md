@@ -2,7 +2,17 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `26-10-26 11:20:28 IST`
+**Last updated:** `11-11-26 16:30:00 IST`
+
+## Challenge Status
+
+- **Round 1 (reconstruction and roaming):** submitted 31-10-26 from branch `r1-submission`
+  (commit `5814b19`). Results announced 10-11-26: **the team qualified for Round 2.**
+- **Round 2 (POIs and navigation):** in progress; submission due 30-11-26.
+- **Round 2 focus:** the reconstruction must now be *geometrically accurate* (true floor
+  plane, straight walls, correct obstacle positions, metric scale), since POIs, spatial
+  search and walkable floor paths are built on that geometry. Plans and documentation for
+  this will be updated separately.
 
 ## Current Focus
 
