@@ -306,6 +306,49 @@ reuse rejects mismatched requested matcher settings; explicit track overrides ar
 recorded in provenance. Real matching-control checks are available through
 `validate_refinement_matching.py`. Current execution outcomes and outstanding
 verification are tracked in [REFINEMENT.md](REFINEMENT.md).
+### Loop closure (`src/loop_closure/`)
+
+The loop-closure stage reads a finished `section_alignment/` directory **read-only** and
+writes to a separate directory (default `outputs/<capture>/loop_closure/`). It shares
+one loop detection step: DINOv2 retrieval of frame pairs more than 20 s apart, verified
+with ALIKED/LightGlue on the shared 518-pixel model grid. Each verified pair is
+assigned a role: a method-A chunk centre, a training pair, or a held-out pair that no
+method uses.
+
+- **Method A (VGGT-Long-style loop chunks):** VGGT jointly infers the frames around both
+  ends of a loop. The chunk is registered to each owner section on exact shared pixels,
+  and the composed Sim(3) becomes a `loop_chunk` edge in the existing section graph.
+  Held-out frames and the loop pair's own feature matches gate each edge.
+- **Method B (bundle adjustment):** per-frame pose and log depth-scale increments plus
+  track points minimize robust reprojection error, with a log-depth prior to VGGT depth.
+  It starts from the baseline graph and, if A ran, from A as well.
+
+Every method exports `cameras.npz` (`frame_ids`, `owners`, `camera_to_world` 4×4,
+`depth_scale`, model-grid `intrinsics`) and a `point_cloud.npz|ply` in the section-export
+schema. A frame's points are `camera_to_world · (depth_scale · owner depth)`. All methods
+are compared on identical correspondences in `comparison.json`. See
+[LOOP_CLOSURE.md](LOOP_CLOSURE.md).
+
+### Dense full-resolution SfM (`src/sfm/`)
+
+The VGGT stages solve 161 geometry frames at 518 px. Photoreal splatting needs many more
+views with sub-pixel cameras at full resolution, so this stage solves its own cameras:
+
+- **Input:** a preprocessing output directory (scores for every video frame, clip
+  metadata) and the source video. A loop-closure `cameras.npz` is optional: it seeds the
+  focal length and is used afterwards as an independent check.
+- **Processing:** the sharpest unflagged frame in every 0.25 s window, plus all geometry
+  frames, exported upright at full resolution with their `<clip_id>:<pts>` IDs. ALIKED
+  features at 1600 px feed LightGlue on sequential pairs (±8 frames). DINOv2 retrieval
+  pairs more than 4 s apart are kept only with ≥60 non-planar epipolar inliers. COLMAP
+  verification, then the pycolmap global mapper (GLOMAP), with one shared
+  OPENCV camera (SIMPLE_RADIAL bent the Coorg entrance floor). The result is undistorted
+  to PINHOLE. `densify` registers extra frames by PnP; `floor_ba` measures what
+  flattening a floor costs in reprojection (diagnostic).
+- **Output:** `frames.json`, `images/`, `sparse/<k>/`, and `undistorted/{images,sparse}`
+  (the splatting hand-off). Also `report.json` (registration, reprojection error and VGGT
+  comparison after a Sim(3)) and `inspection/topdown.png`. Contract details are in
+  `src/sfm/contracts.py`.
 
 ## 4. Geometric reconstruction
 
@@ -319,6 +362,41 @@ not fused surfaces or navigation meshes.
 ### Photorealistic representation: 3D Gaussian splatting
 
 Gaussian splatting represents the scene using 3D Gaussian primitives whose appearance is fitted to captured images using estimated cameras. Rendering these primitives supports views from positions other than the original capture viewpoints. Its role is to provide the visual appearance of the digital twin.
+
+The authored implementation is `src/splatting`. Its handoff is a schema-1 JSON
+manifest referencing aligned RGB images, decoded camera-head intrinsics and
+world-to-camera poses, refined camera-Z depth and refined world-space point maps.
+It preserves source frame IDs, timestamps, image transforms and scene units.
+Training-only point fusion initializes Gaussians; fixed-camera RGB/SSIM and depth
+optimization uses gsplat with budgeted adaptive refinement. Checkpoints retain
+optimizer/refinement/RNG state; standard Gaussian PLY retains all SH coefficients.
+
+`src/rendering` supplies the shared differentiable RGB/alpha/camera-Z renderer.
+The root scripts `train_gaussian_splat.py`, `render_gaussian_splat.py` and
+`view_gaussian_splat.py` train, render posed views and launch a Python/Viser viewer.
+All execution targets the development server. No reconstruction or visual-quality
+verification has been performed for this stage yet. The exact schema, commands,
+configuration and verification procedure are in [SPLATTING.md](SPLATTING.md).
+
+A second trainer, `src/splatting/sfm_training.py` (`train_sfm_splat.py`), consumes the
+`src/sfm` hand-off: undistorted PINHOLE images, COLMAP poses and sparse points. It seeds
+Gaussians at SfM points and densifies with gsplat's MCMC strategy. It also learns a
+per-image pose increment and a per-image affine colour transform. The colour transforms
+are kept zero-mean, so the canonical colours equal the average exposure. It writes the
+same `scene.ply` + sidecar and a `cameras.json` (refined training poses), so the shared
+renderer and viewer work unchanged.
+
+Large captures are trained as time blocks of one SfM model (`time_range_s`, global
+holdout). `merge_blocks` gives each Gaussian to the block whose cameras observe its
+position best (Σ 1/depth²). A short joint fine-tune (`--initial-ply`, no densification)
+then removes cross-block floaters. `web_export` prunes near-transparent Gaussians and writes
+a 32-byte-per-Gaussian `.splat`; `flythrough` renders a smoothed trajectory video, and
+`tour` a whole-model video (build-up, cut-away orbit, rooms, an in-room look-around
+through the filmed directions, walkthrough with plan).
+`transfer` moves a trained splat onto re-solved cameras of the same images (local
+similarities from shared 3D points), for a fine-tune instead of retraining. `visibility`
+measures each Gaussian's blending weight in the training views and prunes those that
+never show.
 
 ### Scene geometry: mesh / TSDF
 
