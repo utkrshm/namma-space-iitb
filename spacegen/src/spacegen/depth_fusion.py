@@ -19,8 +19,9 @@ in the pixel, so local affine maps keep walls flat):
    (`depth.tilted_inverse_depth`).
 2. *Stereo pixels at depth edges are dropped*: within ``edge_ring`` pixels of a guide
    edge (relative gradient > ``edge_gradient``) or of a jump in the stereo map itself.
-   The guide is rescaled to the stereo by their median ratio, and stereo more than
-   ``max_disagreement`` from it is dropped too.
+   The guide is rescaled to the stereo by their median ratio, and own-MVS stereo more
+   than ``max_disagreement`` from it is dropped too (a cluster of mismatches on a blank
+   wall otherwise bends the local fit into a dome).
 3. *Sliding-window fit* (a masked guided filter, He et al. 2013, with Gaussian windows
    of standard deviation ``window_sigma``): in every window the guide is mapped onto the
    stereo inverse depth by an affine map (regularized towards identity), and each pixel
@@ -110,7 +111,9 @@ class FusionSettings:
     guide_from_stereo: bool = False
     # As training's textureless weight: exp(−(grey gradient / texture_gradient)²).
     texture_gradient: float = 0.05
-    # Stereo differing from the (globally rescaled) guide by more than this is dropped.
+    # Own window stereo differing from the (globally rescaled) guide by more than this is
+    # dropped. Not MVSAnywhere: it is dense and accurate where the guide is wrong, and
+    # the check raised its p90 errors (m-block, held-out SfM points: 5.6% → 11.1%).
     max_disagreement: float = 0.10
     # Weight of metric depth as a target (only where no stereo exists, near surfaces).
     metric_weight: float = 0.3
@@ -247,18 +250,19 @@ def fuse(
     guide_n = np.where(usable, guide, 0) / scale
 
     # 2. Stereo at depth edges is dropped. The guide is rescaled to the stereo by their
-    # median ratio, and stereo far from it (reflections, glass, mismatches) is dropped:
-    # on a blank wall a small cluster of such pixels otherwise bends the local fit into
-    # a dome (new_home).
+    # median ratio, and own stereo far from it (reflections, glass, mismatches) is
+    # dropped: on a blank wall a small cluster of such pixels otherwise bends the local
+    # fit into a dome (new_home).
     edge = _edges(guide, stereo, settings)
     kept = np.zeros_like(usable) if stereo is None else (stereo > 0) & ~edge & usable
     if kept.any():
         ratio = stereo_inverse[kept] / scale / guide_n[kept]
         median_ratio = float(np.median(ratio))
         guide_n = guide_n * median_ratio
-        agree = np.zeros_like(kept)
-        agree[kept] = np.abs(ratio / median_ratio - 1) <= settings.max_disagreement
-        kept &= agree
+        if stereo_name != "mvsanywhere":
+            agree = np.zeros_like(kept)
+            agree[kept] = np.abs(ratio / median_ratio - 1) <= settings.max_disagreement
+            kept &= agree
 
     # 3. Sliding-window fit of the guide to stereo (weight 1) and, where no stereo exists
     # and the surface is nearer than the SfM points, to metric depth (weaker).
