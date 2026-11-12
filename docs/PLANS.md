@@ -14,6 +14,75 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 12-11-26 07:15:00 IST — spacegen Round 2: geometry-first architecture
+
+- **Status:** adopted; built in work packages on branches off `feat/r2-glass-mirrors`,
+  merged only after an A/B on the same cameras and held-out views.
+- **What Round 2 asks (problem statement p.3–4):** a live web app where judges click
+  POIs, run spatial searches and follow walkable floor paths that avoid obstacles; a
+  3–5 minute video; the repository branch. Criteria: spatial indexing and POI tagging,
+  pathfinding accuracy, search UI and transition, code cleanliness. Finals add
+  reconstruction quality (20%). Metric scale is our own reading, not a stated rule.
+- **Findings (12-11 audits; evidence in `outputs/spacegen/r2/audits/`):**
+  1. *Floor:* `scene_frame` keeps the horizontal plane with most SfM points. In
+     vyas_room and m-block that is the bed top: camera height ×1.6 too small, up tilted
+     2–3°. Every threshold in camera heights and the MVSAnywhere scale inherit it.
+  2. *Depth:* a stereo value is trusted at full weight wherever present, so dense
+     MVSAnywhere switches the normal prior off and its 6–7° normal noise ripples blank
+     walls (mono: 1.6°). One scale + shift per image is too rigid (a tilt term cuts
+     held-out error from ~3% to ~2%); fits that go negative pass; 7% of the
+     normal-prior weight lies on mono/stereo seams and is ~48° wrong there; own MVS
+     fattens foreground edges.
+  3. *Mirrors and glass:* the mirror check's diagonal control lets an open doorway
+     score 0.49; points just behind a window match the window itself (0.48); ring
+     plane fits mix depth sources and flip with the RANSAC seed; real mirrors are
+     missed because the plane is fixed; `_merge` chains a mirror with archways and
+     keeps only 4 planes; the viewer bake applies f0 twice.
+  4. *No navigation geometry:* nothing turns the reconstruction into a floor map,
+     obstacles, doorways or POIs.
+- **Decision — pipeline after this change:**
+  `ingest → sfm → depth (mono + stereo → fused prior with confidence) → structure
+  (floor, scale, wall planes, openings: mirror / glass / doorway) → reslice → splat
+  (geometry-first losses; only confirmed mirrors carved) → navmap (occupancy grid,
+  doorways, rooms) → pois (objects and rooms with standing points) → viewer export`.
+  - **WP1 floor and scale** (`scene_frame.py`): the lowest well-supported horizontal
+    plane, tolerances in camera heights; a metric-scale estimate with its evidence
+    (camera height prior, door height, metric-depth vote) and an error bar.
+  - **WP2 depth fusion** (`depth.py`, `mvs.py`, new `depth_fusion.py`, the depth use in
+    `splat/train.py`): tilt-term fit with rejection of bad fits; mono fitted to stereo
+    in a sliding window (stereo accuracy, mono smoothness); texture-gated trust;
+    normals from one seam-free map; no stereo pixels at depth edges. MVSAnywhere
+    becomes a normal stereo source of the depth stage, not a twin run.
+  - **WP3 training geometry** (`splat/train.py`, `planar.py`): from the training audit
+    (flat Gaussians, depth-normal consistency, plane masks, block seams).
+  - **WP4 openings** (`reflectors.py`, `splat/carve.py`, `splat/reflect.py`): fair
+    control (shift along the normal), only points well behind the plane, doorway veto
+    (cameras walk through, or the far side sees the same points), plane search for
+    mirror symmetry, single-source ring fits, deterministic merge, bake fix. The rules
+    may abstain; only confident mirrors are opaque.
+  - **WP5 navigation map** (new `navmap.py`): a 5 cm occupancy grid in the scene frame
+    from fused depth by ray casting (free / occupied / unknown), obstacles between 0.1
+    and 1.8 m above the floor, the filmed camera trail always free, confirmed mirrors
+    and glass solid, doorways open; routes by A* with clearance.
+  - **WP6 POIs and search** (new `pois.py`): objects and room names lifted from frames
+    to 3D, each with a reachable standing point; a manual editor as fallback.
+  - **WP0 scoreboard** (`scripts/scoreboard.py`): one command, one JSON per run and
+    arm, scored against fixed per-capture references (hand-checked mirrors, windows,
+    doorways, floor), so arms are comparable.
+- **Rationale and trade-offs:** navigation is built on the floor, walls and openings, so
+  those must come from multi-view evidence, with the splat kept for appearance. The
+  occupancy grid is built from fused depth, not from the splat, so a weak splat cannot
+  break routing; routing along the filmed trail is the fallback. MVSAnywhere is
+  non-commercial; the own MVS stays as the open-licence path.
+- **Completion criteria (against the 12-11 baseline scoreboard):** floor on the real
+  floor in all captures (overlay inspected), up within 0.5°; wall bumpiness ≤ 0.25% (from
+  0.48–0.65%); blank-wall normal noise ≤ 2°; depth error at SfM points ≤ 1.2% median
+  (from 1.3–1.7%); holes in stepped views ≤ 3% on m-block (from 6.3%); held-out PSNR
+  not below baseline by more than 0.1 dB on any capture; no wrong opaque plane on the
+  hand-labelled captures and confirmed mirrors ≥ 70% at the glass with ≤ 2% behind;
+  camera trail 100% free in the grid, 1000 random routes valid, grids from odd and even
+  frames agree (IoU ≥ 0.8); scale within 10% of a known dimension.
+
 ## 11-11-26 16:55:00 IST — spacegen: mirrors and glass as real surfaces (any video)
 
 - **Status:** adopted for testing (branch `feat/r2-glass-mirrors`, a worktree kept apart
