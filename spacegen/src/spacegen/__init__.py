@@ -8,6 +8,7 @@ from .exposure import CaptureExposure
 from .fill import fill_gaps
 from .ingest import ingest
 from .mvs import compute_mvs, gap_seeds
+from .navmap import NavGrid, Route, build_navgrid, build_run, load_depth, route
 from .pipeline import STAGES, run
 from .planar import planar_priors
 from .reflectors import find_reflectors
@@ -24,11 +25,15 @@ __all__ = [
     "Camera",
     "CaptureExposure",
     "GaussianModel",
+    "NavGrid",
     "PipelineConfig",
+    "Route",
     "SceneFrame",
     "Solution",
     "align_metric_depth",
     "audit_model",
+    "build_navgrid",
+    "build_run",
     "compute_mvs",
     "compute_support",
     "estimate_frame",
@@ -37,6 +42,7 @@ __all__ = [
     "find_transients",
     "gap_seeds",
     "ingest",
+    "load_depth",
     "load_ply",
     "load_solution",
     "look_at",
@@ -45,6 +51,7 @@ __all__ = [
     "render",
     "render_tour",
     "reslice",
+    "route",
     "run",
     "run_frame",
     "run_solution",
