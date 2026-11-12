@@ -77,7 +77,9 @@ CODES = {
 }
 FLOOR_BAND = 0.10  # metres around z = 0 that count as floor
 Z_MARGIN = 0.15  # the voxel grid starts this far below the floor
-SOLID_KINDS = ("mirror", "glass")
+# A window is glass too: nothing can be walked through it, and what is seen beyond it is
+# outside the room (older reflectors.json files call it "windowpane").
+SOLID_KINDS = ("mirror", "glass", "windowpane")
 
 NavConfig = NavmapConfig
 
@@ -159,6 +161,7 @@ class NavGrid:
     params: dict
     stats: dict = field(default_factory=dict)
     components: list[dict] = field(default_factory=list)
+    path_breaks: list[int] = field(default_factory=list)  # i: camera i → i+1 is a jump
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -319,14 +322,26 @@ def _integrate(cameras, depth_of, frame, openings, cfg: NavConfig, indices, log=
     return hits, free, low, used
 
 
-def _camera_ribbon(path_xy: np.ndarray, step: float, max_jump: float = 1.0) -> np.ndarray:
-    """Camera positions with consecutive ones closer than ``max_jump`` joined by points."""
+def path_joins(path_xy: np.ndarray, cfg: NavConfig) -> np.ndarray:
+    """[N-1] bool: whether consecutive camera positions are one walked stretch. A step over
+    ``path_join_factor`` × the median step (at least 0.3 m, at most ``path_join_max``) is
+    a jump and joins nothing."""
+    if len(path_xy) < 2:
+        return np.zeros(0, bool)
+    steps = np.linalg.norm(np.diff(path_xy, axis=0), axis=1)
+    limit = min(cfg.path_join_max, max(0.3, cfg.path_join_factor * float(np.median(steps))))
+    return (steps > 0) & (steps < limit)
+
+
+def _camera_ribbon(path_xy: np.ndarray, step: float, joined: np.ndarray) -> np.ndarray:
+    """Camera positions, with the ``joined`` consecutive ones connected by points ``step``
+    apart; across a jump (not joined) nothing is added."""
     if len(path_xy) == 0:
         return path_xy
     out = [path_xy[:1]]
-    for a, b in itertools.pairwise(path_xy):
-        gap = float(np.linalg.norm(b - a))
-        if 0 < gap < max_jump:
+    for a, b, join in zip(path_xy[:-1], path_xy[1:], joined, strict=True):
+        if join:
+            gap = float(np.linalg.norm(b - a))
             t = np.linspace(0, 1, max(2, math.ceil(gap / step)) + 1)[1:, None]
             out.append(a + (b - a) * t)
         else:
@@ -414,7 +429,8 @@ def build_navgrid(
     shape = floor_seen.shape
 
     # The filmed path is ground truth: free, whatever the evidence says.
-    ribbon = _camera_ribbon(path_all[:, :2], cell / 2)
+    joined = path_joins(path_all[:, :2], cfg)
+    ribbon = _camera_ribbon(path_all[:, :2], cell / 2, joined)
     path_cells = _disk_mask(shape, ribbon, origin_xy, cell, cfg.path_radius)
     protected = path_cells.copy()
     for plane in openings:
@@ -507,6 +523,7 @@ def build_navgrid(
         asdict(cfg),
         stats,
         components,
+        np.nonzero(~joined)[0].tolist(),
     )
 
 
@@ -523,7 +540,7 @@ def _doorway_cells(plane, frame, mpu, shape, origin_xy, cell) -> np.ndarray:
     rot = np.asarray(frame.rotation, float)
     org = np.asarray(frame.origin, float)
     a, c = [((e - org) @ rot.T * mpu)[:2] for e in ends]
-    ribbon = _camera_ribbon(np.stack((a, c)), cell / 2, max_jump=1e9)
+    ribbon = _camera_ribbon(np.stack((a, c)), cell / 2, np.ones(1, bool))
     return _disk_mask(shape, ribbon, origin_xy, cell, 0.15)
 
 
@@ -777,8 +794,10 @@ def _picture(grid: NavGrid, scale: int = 2) -> np.ndarray:
     if len(pts):
         px = ((pts[:, 0] - grid.origin_xy[0]) / grid.cell * scale).astype(int)
         py = ((grid.shape[0] - (pts[:, 1] - grid.origin_xy[1]) / grid.cell) * scale).astype(int)
-        line = np.stack((px, py), 1).reshape(-1, 1, 2)
-        cv2.polylines(rgb, [line], False, (0, 220, 255), 1, cv2.LINE_AA)
+        line = np.stack((px, py), 1)
+        cut = np.split(np.arange(len(line)), np.asarray(grid.path_breaks, int) + 1)
+        for part in cut:  # a jump is not drawn as walked
+            cv2.polylines(rgb, [line[part].reshape(-1, 1, 2)], False, (0, 220, 255), 1, cv2.LINE_AA)
     bar = round(1.0 / grid.cell * scale)
     cv2.line(rgb, (8, rgb.shape[0] - 10), (8 + bar, rgb.shape[0] - 10), (0, 0, 0), 3)
     cv2.putText(rgb, "1 m", (10, rgb.shape[0] - 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
@@ -846,6 +865,7 @@ def save_navgrid(grid: NavGrid, out_dir) -> Path:
         "statistics": grid.stats,
         "components": grid.components,
         "camera_path_xy_m": np.round(grid.camera_path_xy, 3).tolist(),
+        "camera_path_breaks": grid.path_breaks,
     }
     write_text_atomic(nav / "grid.json", json.dumps(meta, indent=1) + "\n")
     write_text_atomic(nav / "routes_demo.json", json.dumps(demo_routes(grid), indent=1) + "\n")
@@ -868,6 +888,32 @@ def load_navgrid(nav_dir) -> NavGrid:
         meta["parameters"],
         meta["statistics"],
         meta["components"],
+        meta.get("camera_path_breaks", []),
+    )
+
+
+def current_frame(run, solution):
+    """The run's scene frame of the current floor rule (`scene_frame.FRAME_VERSION`).
+
+    ``<run>/scene_frame.json`` when it is current; when missing or made by an older rule
+    (it took a bed top for the floor) the frame is estimated again from ``solution`` and
+    the run's dense depth, in memory only: the run folder is never written.
+    """
+    from .scene_frame import FRAME_VERSION, SceneFrame, estimate_frame
+
+    path = Path(run) / "scene_frame.json"
+    frame = SceneFrame.load(path) if path.exists() else None
+    if frame is not None and frame.version >= FRAME_VERSION:
+        return frame
+
+    from .floor import dense_points
+    from .scale import metric_depth_vote
+
+    tracks = np.array([len(v) for v in solution.point_views])
+    dense = dense_points(run, solution) if (Path(run) / "depth").is_dir() else None
+    vote = metric_depth_vote(Path(run) / "depth" / "metric" / "scale.json")
+    return estimate_frame(
+        solution.cameras, solution.points, tracks=tracks, dense=dense, votes=[vote]
     )
 
 
@@ -875,19 +921,14 @@ def build_run(run, out_dir=None, config: NavConfig | None = None, indices=None, 
     """Build and save the navigation map of a run folder (``sfm/``, ``frames/``, ``depth/``).
 
     ``indices`` may be "odd" or "even" (camera index parity). The scene frame is
-    ``<run>/scene_frame.json`` when present, else estimated (and not written). Returns the
+    ``<run>/scene_frame.json`` when current, else estimated again (not written). Returns the
     `NavGrid`; files go to ``<out_dir or run>/nav/``.
     """
-    from .scene_frame import SceneFrame, estimate_frame
     from .sfm import load_solution
 
     run = Path(run)
     solution = load_solution(run / "sfm", run / "frames")
-    frame_path = run / "scene_frame.json"
-    if frame_path.exists():
-        frame = SceneFrame.load(frame_path)
-    else:
-        frame = estimate_frame(solution.cameras, solution.points)
+    frame = current_frame(run, solution)
     if indices in ("odd", "even"):
         indices = range(1 if indices == "odd" else 0, len(solution.cameras), 2)
     depth_dir = run / "depth"
