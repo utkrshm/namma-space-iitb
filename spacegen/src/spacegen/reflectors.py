@@ -144,7 +144,7 @@ def find_reflectors(
     device: str = "cuda:0",
     log=print,
     glass: bool = True,
-    max_frames: int = 200,
+    max_frames: int = 1000,
     min_frames: int = 3,
     floor: bool = True,
     sfm_count: int | None = None,
@@ -153,7 +153,9 @@ def find_reflectors(
     segments: dict | None = None,
 ) -> dict | None:
     """The planes (see the module docstring); ``floor=False`` drops the floor plane, which
-    is still estimated for the up direction and scale. ``sfm_count``: the first
+    is still estimated for the up direction and scale. ``max_frames``: at most this many
+    training frames are segmented (all of them in the captures so far: with every 5th
+    frame a mirror got 3–5 frames and split). ``sfm_count``: the first
     ``sfm_count`` of ``solution.points`` are SfM points (the rest are depth seeds; all are
     SfM points when None). ``cache``: True for ``<depth_dir>/reflectors.json``, a path for
     another file, False to neither read nor write one (the preview ``.jpg`` goes next to
