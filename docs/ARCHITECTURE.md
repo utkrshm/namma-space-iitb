@@ -399,3 +399,15 @@ The web application presents the visual scene, POI interaction, search and route
 ### Phone navigation: optional AR
 
 The phone-navigation branch represents the optional live-camera AR experience, distinct from mobile web exploration. Localisation connects the phone's current pose to the reconstructed scene so that destination guidance can be placed in the camera view and updated as the user moves.
+
+## Scoreboard (`spacegen/scripts/scoreboard.py`)
+
+One command scores a trained splat arm on image quality (from `metrics.json`) and geometry
+(depth against SfM points, wall/floor/ceiling flatness and normal noise, cross-view depth
+consistency, off-path holes and floaters, mirror shares) and compares arms with a paired
+bootstrap over held-out frames. Contract: input is a run folder with `exp/<arm>/splat/`, a
+scene frame (`--frame`, default the run's, else estimated; recorded in the output), and one
+mirror reference per run in `scripts/scoreboard_refs/<run>.json` (planes in the format of
+`scene.reflectors.json` plus kind and checked label; `make-reference` copies an arm's planes
+for a person to edit). Output goes only to `--out`: `<arm>/scoreboard.json`, `scoreboard.md`,
+`scoreboard.csv`, `contact_sheet.jpg`. Metric definitions are in the script docstring.
