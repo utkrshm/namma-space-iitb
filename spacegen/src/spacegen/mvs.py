@@ -46,6 +46,7 @@ import torch.nn.functional as F
 from .config import MvsConfig
 from .contracts import Camera, write_text_atomic
 from .depth import near_inverse_depth, read_rgb
+from .depth_fusion import stereo_file
 
 
 def choose_sources(cameras: list[Camera], point_views: list[np.ndarray], points, config):
@@ -382,8 +383,12 @@ def gap_seeds(
     neighbours: int = 2,
     reprojection_px: float = 2.0,
     relative_depth: float = 0.03,
+    stereo_source: str = "mvs",
 ):
     """Up to ``count`` ``(points, colours, views)`` from fitted monocular depth, only in gaps.
+
+    Gaps are pixels without stereo depth from ``stereo_source`` (a
+    `spacegen.depth_fusion.FusionSettings.stereo` value; own MVS by default).
 
     A near door leaf, filmed for a second while walking through it, has no texture and
     lies closer than the SfM points, so neither SfM, MVS nor the monocular seeds (which
@@ -441,8 +446,8 @@ def gap_seeds(
             ]
             kept = consistent(camera, depth, sources, check)
 
-            mvs_path = folder / "mvs" / f"{stems[index]}.npy"
-            if mvs_path.exists():
+            mvs_path, _ = stereo_file(folder, stems[index], stereo_source)
+            if mvs_path is not None:
                 measured = torch.from_numpy(np.load(mvs_path).astype(np.float32)).to(device) > 0
                 kept = torch.where(measured, 0.0, kept)
             inverse = torch.where(depth > 0, 1 / depth.clamp_min(1e-9), 0.0)

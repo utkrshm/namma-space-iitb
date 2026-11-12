@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import math
 import time
+import typing
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
@@ -208,25 +209,55 @@ class Images:
         return self.images[index, level].to(device, non_blocking=True).float().div_(255)
 
 
-class Priors:
-    """Depth priors per image, loaded lazily.
+class Prior(typing.NamedTuple):
+    """One image's depth prior on the depth-map grid (`Priors.get`).
 
-    ``get`` returns ``(mono, metric, measured, planar)``:
-    - ``mono``: the relative monocular inverse depth;
-    - ``metric``: inverse depth in SfM units, or None. It is the fitted monocular depth
-      (``a · mono + b`` from ``alignment.json``; nearer than the image's SfM points, the
-      scaled metric depth, `spacegen.depth.near_inverse_depth`), replaced by the multi-view
-      stereo depth (``mvs/<stem>.npy``) wherever that exists, then by the wall, floor and
-      ceiling planes (``planar/<stem>.npz``, `spacegen.planar`) where those exist. Without
-      a fit, only MVS pixels have a value and the rest are 0;
-    - ``measured``: a bool mask of the MVS pixels, or None;
-    - ``planar``: a bool mask of the plane pixels, or None.
-
-    With ``masks`` (`spacegen.transients.TransientMasks`), flagged pixels have no target.
+    - ``mono``: the relative monocular inverse depth (for the scale-free fallback);
+    - ``metric``: the depth target as inverse depth in SfM units, 0 = none; None when the
+      image has no fit and no stereo;
+    - ``measured``: bool mask of the stereo pixels, or None;
+    - ``planar``: bool mask of the plane pixels (`spacegen.planar`), or None;
+    - ``confidence``: with depth fusion, the weight [0, 1] of each depth target
+      (`spacegen.depth_fusion.FusedDepth.confidence`), else None;
+    - ``normal_inverse``: with depth fusion, the seam-free inverse depth that prior
+      normals come from, else None (normals then come from ``metric``).
     """
 
-    def __init__(self, folder: Path, paths: list[Path], planar: bool = False, masks=None):
+    mono: torch.Tensor
+    metric: torch.Tensor | None
+    measured: torch.Tensor | None
+    planar: torch.Tensor | None
+    confidence: torch.Tensor | None = None
+    normal_inverse: torch.Tensor | None = None
+
+
+class Priors:
+    """Depth priors per image, loaded lazily; ``get`` returns a `Prior`.
+
+    With ``fusion`` (`spacegen.depth_fusion.FusionSettings`, `SplatConfig.depth_fusion`),
+    ``metric`` is the fused depth of `spacegen.depth_fusion.fused_prior` (monocular shape
+    fitted to stereo in a sliding window, raw stereo on textured pixels), with its
+    confidence and its seam-free normal source; ``measured`` marks the stereo pixels it
+    kept (depth edges dropped).
+
+    Without (the old prior): ``metric`` is the fitted monocular depth (``a · mono + b``
+    from ``alignment.json``; nearer than the image's SfM points, the scaled metric depth,
+    `spacegen.depth.near_inverse_depth`), replaced by the multi-view stereo depth
+    (``mvs/<stem>.npy``) wherever that exists. Without a fit, only MVS pixels have a
+    value and the rest are 0.
+
+    Either way, the wall, floor and ceiling planes (``planar/<stem>.npz``,
+    `spacegen.planar`) replace the target where they exist, and with ``masks``
+    (`spacegen.transients.TransientMasks`), flagged pixels have no target.
+    """
+
+    def __init__(
+        self, folder: Path, paths: list[Path], planar: bool = False, masks=None, fusion=None
+    ):
         self.masks = masks
+        self.folder = Path(folder)
+        self.fusion = fusion
+        self.image_paths = list(paths)
         self.paths = [Path(folder) / (p.stem + ".npy") for p in paths]
         self.mvs_paths = [Path(folder) / "mvs" / (p.stem + ".npy") for p in paths]
         self.metric_paths = [Path(folder) / "metric" / (p.stem + ".npy") for p in paths]
@@ -241,13 +272,44 @@ class Priors:
         self.scales = [scales.get(p.stem) for p in paths]
         self.cache: dict[int, tuple] = {}
 
-    def get(self, index: int, device):
+    def _load_old(self, index: int) -> tuple:
+        loaded = [np.load(self.paths[index])]
+        for path in (self.mvs_paths[index], self.metric_paths[index]):
+            loaded.append(np.load(path) if path.exists() else None)
+        return tuple(loaded)
+
+    def _load_fused(self, index: int) -> tuple:
+        """``(mono, fused inverse depth, stereo mask, confidence, normal inverse depth)``."""
+        from ..depth_fusion import fused_prior
+
+        mono = np.load(self.paths[index])
+        fused = fused_prior(
+            self.folder,
+            self.paths[index].stem,
+            self.image_paths[index] if self.image_paths[index].exists() else None,
+            fit=self.fits[index] or {},
+            scale_entry=self.scales[index] or {},
+            settings=self.fusion,
+        )
+        if fused is None:
+            return mono, None, None, None, None
+
+        def inverse(depth):
+            return np.where(depth > 0, 1 / np.maximum(depth, 1e-12), 0).astype(np.float32)
+
+        return (
+            mono,
+            inverse(fused.depth),
+            fused.stereo_mask if fused.stereo_mask.any() else None,
+            fused.confidence,
+            inverse(fused.normals_source_depth),
+        )
+
+    def get(self, index: int, device) -> Prior | None:
         if index not in self.cache:
             if not self.paths[index].exists():
                 return None
-            loaded = [np.load(self.paths[index])]
-            for path in (self.mvs_paths[index], self.metric_paths[index]):
-                loaded.append(np.load(path) if path.exists() else None)
+            loaded = list(self._load_fused(index) if self.fusion else self._load_old(index))
             plane_path = self.planar_paths[index]
             if plane_path is not None and plane_path.exists():
                 with np.load(plane_path) as planes:
@@ -255,30 +317,41 @@ class Priors:
             else:
                 loaded.append(None)
             self.cache[index] = tuple(
-                None if v is None else torch.from_numpy(v.astype(np.float32)) for v in loaded
+                None
+                if v is None
+                else torch.from_numpy(v if v.dtype == bool else v.astype(np.float32))
+                for v in loaded
             )
-        mono, mvs_depth, metres, plane_inverse = (
-            None if v is None else v.to(device, non_blocking=True) for v in self.cache[index]
-        )
-        fit = self.fits[index]
-        metric = None
-        if fit is not None:
-            metric = near_inverse_depth(fit["a"] * mono + fit["b"], metres, self.scales[index])
-        measured = None
-        if mvs_depth is not None and (mvs_depth > 0).any():
-            measured = mvs_depth > 0
-            mvs_inverse = torch.where(measured, 1 / mvs_depth.clamp_min(1e-9), 0.0)
-            metric = mvs_inverse if metric is None else torch.where(measured, mvs_inverse, metric)
+        values = [None if v is None else v.to(device, non_blocking=True) for v in self.cache[index]]
+        if self.fusion:
+            mono, metric, measured, confidence, normal_inverse, plane_inverse = values
+        else:
+            mono, mvs_depth, metres, plane_inverse = values
+            confidence = normal_inverse = None
+            fit = self.fits[index]
+            metric = None
+            if fit is not None:
+                metric = near_inverse_depth(fit["a"] * mono + fit["b"], metres, self.scales[index])
+            measured = None
+            if mvs_depth is not None and (mvs_depth > 0).any():
+                measured = mvs_depth > 0
+                mvs_inverse = torch.where(measured, 1 / mvs_depth.clamp_min(1e-9), 0.0)
+                metric = (
+                    mvs_inverse if metric is None else torch.where(measured, mvs_inverse, metric)
+                )
         planar = None
         if plane_inverse is not None and metric is not None and (plane_inverse > 0).any():
             planar = plane_inverse > 0
             metric = torch.where(planar, plane_inverse, metric)
+            if normal_inverse is not None:
+                normal_inverse = torch.where(planar, plane_inverse, normal_inverse)
         hidden = None if self.masks is None else self.masks.get(index, device)
         if hidden is not None and metric is not None:
             metric = torch.where(hidden, 0.0, metric)
             measured = None if measured is None else measured & ~hidden
             planar = None if planar is None else planar & ~hidden
-        return mono, metric, measured, planar
+            confidence = None if confidence is None else torch.where(hidden, 0.0, confidence)
+        return Prior(mono, metric, measured, planar, confidence, normal_inverse)
 
 
 def textureless_weight(rgb: torch.Tensor, scale: float) -> torch.Tensor:
@@ -291,56 +364,86 @@ def textureless_weight(rgb: torch.Tensor, scale: float) -> torch.Tensor:
     return torch.exp(-((gradient / scale) ** 2))
 
 
-def prior_losses(depth, alpha, target, intrinsics, prior, config: SplatConfig):
+def fusion_settings(config: SplatConfig):
+    """`spacegen.depth_fusion.FusionSettings` for ``config``, or None for the old prior."""
+    if not config.depth_fusion:
+        return None
+    from ..depth_fusion import FusionSettings
+
+    return FusionSettings(stereo=config.stereo_source)
+
+
+def prior_weights(prior: Prior, textureless: torch.Tensor):
+    """``(valid, depth weight, normal weight, normal source)`` of a `Prior`, all [h,w] on
+    the depth grid; ``textureless`` is `textureless_weight` of the image on that grid and
+    ``normal source`` the inverse depth prior normals are taken from.
+
+    Old prior: monocular depth smears across object edges, so it is compared only away
+    from them; stereo (``measured``) and plane pixels everywhere they exist, at full
+    weight; monocular depth gets full weight on blank surfaces and a fifth on texture,
+    where the photometric loss knows better. Normals of the smooth monocular shape count
+    on blank, non-stereo pixels, and the planes' normals on every plane pixel.
+
+    Fused prior: the depth weight is the fusion's confidence (which already holds the
+    texture and edge logic), planes at full weight; the normal prior stays on wherever
+    the target is valid (stereo pixels too), weighted by textureless × confidence, and
+    its normals come from the seam-free smooth map.
+    """
+    metric, measured, planar = prior.metric, prior.measured, prior.planar
+    if measured is None:
+        measured = torch.zeros_like(metric, dtype=torch.bool)
+    if planar is None:
+        planar = torch.zeros_like(metric, dtype=torch.bool)
+    gy, gx = torch.gradient(metric)
+    smooth = torch.hypot(gx, gy) / metric.clamp_min(1e-6) < 0.05
+    if prior.confidence is not None:
+        valid = (metric > 0) & ((prior.confidence > 0) | planar)
+        depth_weight = torch.where(planar, 1.0, prior.confidence)
+        normal_weight = torch.where(planar & smooth, 1.0, textureless * prior.confidence * valid)
+        source = prior.normal_inverse if prior.normal_inverse is not None else metric
+        return valid, depth_weight, normal_weight, source
+    # MVS depths passed a multi-view check, and planes fit a wall's depth as a whole.
+    trusted = measured | planar
+    valid = (metric > 0) & (trusted | smooth)
+    depth_weight = torch.where(trusted, 1.0, 0.2 + 0.8 * textureless)
+    normal_weight = torch.where(planar & smooth, 1.0, textureless * (valid & ~measured & smooth))
+    return valid, depth_weight, normal_weight, metric
+
+
+def prior_losses(depth, alpha, target, intrinsics, prior: Prior, config: SplatConfig):
     """``(depth loss, normal loss)`` of one render against its depth prior.
 
     ``depth`` and ``alpha`` are the render's, ``target`` the image, all at full size;
-    ``prior`` is `Priors.get`'s triple. The comparison runs at the prior's resolution.
+    ``prior`` is `Priors.get`'s `Prior`. The comparison runs at the prior's resolution.
     """
-    mono, metric, measured, planar = prior
+    mono, metric = prior.mono, prior.metric
     size = mono.shape
     small_depth = F.interpolate(depth[None, None], size=size, mode="area")[0, 0]
     small_alpha = F.interpolate(alpha[None, None], size=size, mode="area")[0, 0]
     opaque = small_alpha.detach() > 0.5
     if metric is None:
         return patch_pearson(small_depth, mono, opaque), small_depth.new_zeros(())
-    if measured is None:
-        measured = torch.zeros_like(opaque)
-    if planar is None:
-        planar = torch.zeros_like(opaque)
-    # MVS depths passed a multi-view check, and planes fit a wall's depth as a whole.
-    trusted = measured | planar
-
-    # Monocular depth smears across object edges; compare it only away from them. Trusted
-    # depths are compared everywhere they exist.
-    gy, gx = torch.gradient(metric)
-    smooth = torch.hypot(gx, gy) / metric.clamp_min(1e-6) < 0.05
-    valid = (metric > 0) & (trusted | smooth)
+    small_target = F.interpolate(target.permute(2, 0, 1)[None], size=size, mode="area")[0]
+    textureless = textureless_weight(small_target.permute(1, 2, 0), config.textureless_gradient)
+    valid, depth_weight, normal_weight, normal_source = prior_weights(prior, textureless)
     if valid.sum() < 64:
         zero = small_depth.new_zeros(())
         return zero, zero
-    small_target = F.interpolate(target.permute(2, 0, 1)[None], size=size, mode="area")[0]
-    textureless = textureless_weight(small_target.permute(1, 2, 0), config.textureless_gradient)
 
     # Alpha-weighted inverse depth, on every pixel. With the normalized expected depth (and
     # only opaque pixels compared), a floater in front of a wall can satisfy the prior by
     # turning transparent, and the black background shows through; dark smudges under the
     # ceiling appeared that way on vyas-room. Here a hole costs as much as a wrong depth.
-    # Monocular depth gets full weight on blank surfaces and a fifth on texture, where the
-    # photometric loss knows better; trusted (MVS, plane) depth gets full weight.
     inverse = small_alpha / small_depth.clamp_min(1e-6)
     residual = (inverse - metric)[valid].abs() / metric[valid].median()
-    weight = torch.where(trusted, 1.0, 0.2 + 0.8 * textureless)[valid]
-    depth_loss = (weight * residual).sum() / weight.sum()
+    weight = depth_weight[valid]
+    depth_loss = (weight * residual).sum() / weight.sum().clamp_min(1e-12)
 
-    # Normals of the smooth monocular shape on blank surfaces (MVS has none there), and
-    # the planes' normals on every plane pixel, textured or not (a poster stays flat).
     k = intrinsics.clone()
     k[:2] *= size[1] / depth.shape[1]
     rendered_normals = depth_normals(small_depth, k)
-    prior_normals = depth_normals(1 / metric.clamp_min(1e-6), k)
-    weight = torch.where(planar & smooth, 1.0, textureless * (valid & ~measured & smooth))
-    weight = weight * opaque
+    prior_normals = depth_normals(1 / normal_source.clamp_min(1e-6), k)
+    weight = normal_weight * opaque
     disagreement = 1 - (rendered_normals * prior_normals).sum(-1)
     normal_loss = (weight * disagreement).sum() / weight.sum().clamp_min(1.0)
     return depth_loss, normal_loss
@@ -348,13 +451,13 @@ def prior_losses(depth, alpha, target, intrinsics, prior, config: SplatConfig):
 
 @torch.no_grad()
 def drop_mirror_depths(prior, camera_to_world, intrinsics, width: int, reflectors: dict):
-    """`Priors.get`'s triple without depths that lie behind a reflector plane.
+    """`Priors.get`'s `Prior` without depths that lie behind a reflector plane.
 
     Stereo and monocular depth both see a reflection as a room behind the mirror (or under
     the floor). There the reflection layer explains the image, and the surface itself
     gets no depth target rather than a wrong one.
     """
-    mono, metric, measured, planar = prior
+    metric, measured, planar = prior.metric, prior.measured, prior.planar
     if metric is None:
         return prior
     height, columns = metric.shape
@@ -378,7 +481,8 @@ def drop_mirror_depths(prior, camera_to_world, intrinsics, width: int, reflector
     metric = torch.where(behind, 0.0, metric)
     measured = None if measured is None else measured & ~behind
     planar = None if planar is None else planar & ~behind
-    return mono, metric, measured, planar
+    confidence = None if prior.confidence is None else torch.where(behind, 0.0, prior.confidence)
+    return prior._replace(metric=metric, measured=measured, planar=planar, confidence=confidence)
 
 
 def needle_penalty(log_scales: torch.Tensor, max_ratio: float) -> torch.Tensor:
@@ -660,7 +764,7 @@ def train_splat(
 
         masks = TransientMasks(depth_dir, image_paths)
     priors = (
-        Priors(depth_dir, image_paths, config.planar_prior, masks)
+        Priors(depth_dir, image_paths, config.planar_prior, masks, fusion_settings(config))
         if depth_dir and config.depth_prior_weight > 0
         else None
     )

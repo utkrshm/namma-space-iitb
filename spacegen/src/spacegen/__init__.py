@@ -3,7 +3,8 @@
 from .audit import audit_model
 from .config import PipelineConfig
 from .contracts import Camera, look_at
-from .depth import align_metric_depth, near_inverse_depth
+from .depth import align_depth_maps, align_metric_depth, near_inverse_depth
+from .depth_fusion import FusedDepth, FusionSettings, fused_prior
 from .exposure import CaptureExposure
 from .fill import fill_gaps
 from .ingest import ingest
@@ -23,10 +24,13 @@ __all__ = [
     "STAGES",
     "Camera",
     "CaptureExposure",
+    "FusedDepth",
+    "FusionSettings",
     "GaussianModel",
     "PipelineConfig",
     "SceneFrame",
     "Solution",
+    "align_depth_maps",
     "align_metric_depth",
     "audit_model",
     "compute_mvs",
@@ -35,6 +39,7 @@ __all__ = [
     "fill_gaps",
     "find_reflectors",
     "find_transients",
+    "fused_prior",
     "gap_seeds",
     "ingest",
     "load_ply",
