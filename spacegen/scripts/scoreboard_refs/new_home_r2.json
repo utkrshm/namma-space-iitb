@@ -1,0 +1,72 @@
+{
+ "run": "new_home_r2",
+ "source": "new_home_r2 arm carve, planes [0, 1] of /home/utkarsh/namma-space-iitb-vyas/outputs/spacegen/new_home_r2/exp/carve/splat/scene.reflectors.json",
+ "note": "n\u00b7x + d = 0 with n towards the cameras; world frame of the run's SfM. kinds: mirror | window | doorway; labels: checked (a person looked) | unchecked.",
+ "tau": 0.0432836398322393,
+ "planes": [
+  [
+   0.986315131187439,
+   0.007163634058088064,
+   -0.16471520066261292,
+   0.8601863980293274
+  ],
+  [
+   0.9993066191673279,
+   0.00857534073293209,
+   -0.03623173013329506,
+   5.185046672821045
+  ]
+ ],
+ "axes": [
+  [
+   [
+    0.1646280139684677,
+    0.011417469941079617,
+    0.9862896203994751
+   ],
+   [
+    0.008946049027144909,
+    -0.9999091625213623,
+    0.010081889107823372
+   ]
+  ],
+  [
+   [
+    0.03614198416471481,
+    0.010399029590189457,
+    0.9992925524711609
+   ],
+   [
+    0.008946049027144909,
+    -0.9999091625213623,
+    0.010081889107823372
+   ]
+  ]
+ ],
+ "bounds": [
+  [
+   -4.103989601135254,
+   -3.233898878097534,
+   -0.5396444797515869,
+   0.3674560487270355
+  ],
+  [
+   0.9784862399101257,
+   3.216313362121582,
+   -0.6542585492134094,
+   0.4867337644100189
+  ]
+ ],
+ "kinds": [
+  "mirror",
+  "mirror"
+ ],
+ "labels": [
+  "unchecked",
+  "unchecked"
+ ],
+ "notes": [
+  "plane 0 of carve (detected kind mirror)",
+  "plane 1 of carve (detected kind mirror)"
+ ]
+}
