@@ -341,6 +341,30 @@ class DemoConfig:
 
 
 @dataclass(frozen=True)
+class NavmapConfig:
+    """Walkable-area grid and route planner (`spacegen.navmap`); lengths in metres."""
+
+    cell: float = 0.05
+    voxel: float = 0.05
+    max_range: float = 6.0
+    agent_radius: float = 0.25
+    obstacle_low: float = 0.10
+    obstacle_high: float = 1.80
+    path_radius: float = 0.20
+    ray_rows: int = 56
+    ray_cols: int = 100
+    min_confidence: float = 0.3
+    min_hits: int = 2
+    occupied_ratio: float = 0.5
+    min_obstacle_voxels: int = 2
+    floor_close_radius: float = 0.15
+    max_hole_m2: float = 0.5
+    snap_limit: float = 0.5
+    clearance_weight: float = 2.0
+    clearance_preferred: float = 0.5
+
+
+@dataclass(frozen=True)
 class PipelineConfig:
     ingest: IngestConfig = field(default_factory=IngestConfig)
     sfm: SfmConfig = field(default_factory=SfmConfig)
@@ -352,6 +376,7 @@ class PipelineConfig:
     fill: FillConfig = field(default_factory=FillConfig)
     tour: TourConfig = field(default_factory=TourConfig)
     demo: DemoConfig = field(default_factory=DemoConfig)
+    navmap: NavmapConfig = field(default_factory=NavmapConfig)
 
     @classmethod
     def from_toml(cls, path: str | Path | None) -> PipelineConfig:

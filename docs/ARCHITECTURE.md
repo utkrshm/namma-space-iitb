@@ -390,6 +390,18 @@ The scene database organises named destinations such as reception, meeting rooms
 
 Navigation represents where a visitor can walk and which areas are blocked by walls or furniture. A navigation mesh or graph connects traversable regions and destination locations. A pathfinding method, such as A*, searches this representation to produce a floor-constrained route to a selected POI.
 
+### Navigation map (`spacegen/src/spacegen/navmap.py`)
+
+Command: `uv run python spacegen/scripts/navmap.py RUN [--out DIR]` (CPU, about 2 minutes for 1000 frames). Input: the run's cameras, scene frame, per-frame z-depth (`load_depth`: `depth/mvsa/<stem>.npy`, else the stereo-over-mono depth of `reflectors._frame_depth`; optional `depth/confidence/<stem>.npy`) and the mirror/glass/"doorway" planes of `depth/reflectors.json`. Rays from every frame mark voxels (5 cm) seen-free or hit; obstacles are voxels 0.10–1.80 m above the floor; the filmed camera path is always free; unknown is blocked; obstacles are inflated by 0.25 m.
+
+Output `<out>/nav/` (all in the floor frame: x, y metres, z up, floor z = 0; `metres_per_unit` converts world units; `grid.json` holds the world↔floor transform):
+
+- `grid.json`: `origin_xy` (lower-left corner of cell [0, 0]), `cell_m` (0.05), `shape_yx` = [rows, cols], layout, legend, parameters, statistics, components, `camera_path_xy_m`.
+- `grid.npz`: uint8 layers `floor_seen`, `obstacle`, `unknown`, `camera_path`, `walkable`, `other_walkable`, `clearance` (cells), each `[iy, ix]`, row-major, **y up** (row 0 = smallest y); cell centre = `origin_xy + (ix + 0.5, iy + 0.5) * cell_m`.
+- `grid_codes.png`: one byte per cell for browsers (0 unknown, 1 floor not walkable, 2 walkable, 3 obstacle, 4 other component, 5 camera path); **image row r = array row (rows − 1 − r)**. `grid.png`: north-up picture. `routes_demo.json`: sample routes.
+
+Planner (`route(grid, start_xy, goal_xy)`): snap start and goal to the nearest walkable cell (≤ 0.5 m), A* on 8 neighbours with no corner cutting, step cost = length × (1 + 2 × max(0, 1 − clearance / 0.5 m)), then line-of-sight smoothing. The result has the polyline (floor frame and world), length, turn-by-turn steps, or `polyline = None` with a reason. The web viewer ports the same algorithm to JavaScript on `grid_codes.png` + `grid.json` (walkable = code 2 or 5; clearance by a distance transform).
+
 ## User-facing applications
 
 ### Web walkthrough
