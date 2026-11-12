@@ -26,7 +26,9 @@ Record substantive decisions and their implementation steps here before executio
   opaque floor), or tracks < half the capture median below another surface. The floor
   is the lowest surface; a higher one wins only when more cameras stand directly over
   it *and* those cameras are raised above the lower one by ≥ half the gap (a floor
-  level; over a bed people do not raise the phone). Dense depth (MVSAnywhere, else own
+  level; over a bed people do not raise the phone), or when it has ≥ 2× the lower one's
+  area and more cameras over it (furniture is smaller than its floor; coorg's mat
+  corridor, sunk 0.38 camera heights by the solve, otherwise won). Dense depth (MVSAnywhere, else own
   MVS + fitted mono) is optional extra evidence. `scene_frame.json` v2 adds
   `floor_confidence`, `floor_evidence`, `scale`. `spacegen.scale`: metres per unit from
   the camera-height prior (1.5 ± 0.15 m) and pluggable `ScaleVote`s; DAV2-Metric is

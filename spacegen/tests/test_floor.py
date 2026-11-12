@@ -208,6 +208,28 @@ def test_d_two_floor_levels_pick_the_one_under_most_of_the_camera_path():
         assert estimate.confidence < 1.0
 
 
+def test_d_a_large_level_wins_even_when_camera_heights_drift():
+    """A main floor over three quarters of the room and a sunken quarter 0.4 m down, where
+    the solve drifted so cameras over the main floor are not raised (coorg's foyer): the
+    larger level under most cameras is the floor, and two levels are reported."""
+    rng = np.random.default_rng(19)
+    lower = _room_points(rng, floor_count=1200, floor_z=-0.4)
+    lower = lower[lower[:, 0] < 1.5]
+    main = _room_points(rng, floor_count=4000)
+    main = main[main[:, 0] >= 1.5]
+    points = np.vstack((lower, main))
+    # All cameras 1.5 m above the sunken floor: over the main floor they are not raised.
+    cameras = _walk(rng, 75, ((1.8, 5.8), (0.3, 4.7)), ground=-0.4) + _walk(
+        rng, 25, ((0.1, 1.3), (0.3, 4.7)), ground=-0.4
+    )
+    moved, gauged, rotation = _gauge(cameras, points)
+    estimate = estimate_floor(_c2w(moved), gauged)
+    _check(estimate, rotation, 0.37, height=EYE - 0.4)
+    assert estimate.evidence["multi_level"]
+    floor = estimate.evidence["layers"][estimate.evidence["floor_layer"]]
+    assert floor["level_reason"].startswith("larger than the lower surface")
+
+
 def test_e_a_pitched_portrait_phone_and_a_turn_on_the_spot():
     """Portrait frames pitched 30–60° down, and a capture turning on the spot (the old
     tolerances scaled with how far the camera walked, so they were almost zero here)."""

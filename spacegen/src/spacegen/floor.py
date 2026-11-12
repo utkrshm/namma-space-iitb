@@ -28,10 +28,13 @@ camera height until it settles):
    few views agree on them).
 5. **Choice.** Nothing real can be seen below the floor from above, so a bed, table or
    sofa top always has a real surface below it: the floor is the *lowest* real surface.
-   A higher surface wins only if it is a raised floor level: more cameras stand directly
-   over it, and those cameras are held higher above the lower surface by at least half
-   the gap (people hold the phone at their usual height above whatever they stand on;
-   over a bed they do not). Two such levels are reported as ``multi_level``.
+   A higher surface is a raised floor level when the cameras over it are held higher
+   above the lower surface by at least half the gap (people hold the phone at their
+   usual height above whatever they stand on; over a bed they do not), or when it is at
+   least ``LEVEL_AREA`` times the lower surface's area with more cameras over it
+   (furniture is smaller than the floor it stands on). Among levels, the one with most
+   cameras directly over it is the floor; several levels are reported as
+   ``multi_level``.
 
 Input contract (`estimate_floor`): ``camera_to_world`` [C,4,4] (OpenCV camera axes),
 ``points`` [N,3] world (SfM units), optional ``tracks`` [N] (views per SfM point) and
@@ -74,6 +77,7 @@ SHORT_TRACKS = 0.5  # track median ÷ capture median under which a lower layer i
 DIRECTLY_UNDER = 0.15  # plan distance at which a surface point is under a camera
 MIN_CAMERAS = 5  # cameras over a surface needed to compare camera heights
 LEVEL_RISE = 0.5  # share of the gap by which cameras over a raised level stand higher
+LEVEL_AREA = 2.0  # a higher surface this many times the lower one's area is no furniture
 
 
 @dataclass
@@ -361,8 +365,15 @@ def _choose(measured, surfaces, ground, centres, unit):
             rise = float(np.median(above_base[over]) - np.median(above_base[over_base])) / unit
             layer["camera_rise"] = rise
             if rise >= LEVEL_RISE * gap:
+                layer["level_reason"] = "cameras over it are raised"
                 levels.append(index)
                 continue
+        # Furniture is smaller than the floor it stands on; camera heights can disagree
+        # when the solve drifts between parts of a capture (coorg: a sunk foyer).
+        if layer["area"] >= LEVEL_AREA * base["area"] and layer["path_share"] > base["path_share"]:
+            layer["level_reason"] = "larger than the lower surface, more cameras over it"
+            levels.append(index)
+            continue
         layer["verdict"] = "furniture: a lower surface exists, cameras over it are not raised"
 
     chosen = max(levels, key=lambda i: (measured[i]["path_share"], measured[i]["camera_drop"]))
@@ -523,6 +534,7 @@ def _layer_summary(layer: dict) -> dict:
         "path_share",
         "under_share",
         "camera_rise",
+        "level_reason",
         "mirror",
         "verdict",
     )
