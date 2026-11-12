@@ -12,12 +12,12 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-import scoreboard  # noqa: E402
-from test_carve import BOUNDS, camera_at, discs, mirror_room, reflectors  # noqa: E402
+import scoreboard
+from test_carve import BOUNDS, camera_at, discs, mirror_room, reflectors
 
-from spacegen.depth import depth_normals  # noqa: E402
-from spacegen.splat.model import GaussianModel  # noqa: E402
-from spacegen.splat.reflect import mirror  # noqa: E402
+from spacegen.depth import depth_normals
+from spacegen.splat.model import GaussianModel
+from spacegen.splat.reflect import mirror
 
 cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
 
