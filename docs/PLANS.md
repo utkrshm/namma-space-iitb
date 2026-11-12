@@ -14,6 +14,35 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 12-11-26 12:14:48 IST — spacegen WP4: openings decided from geometry (mirror / glass / doorway / unknown)
+
+- **Status:** adopted (branch `r2/openings`); step 1 done, steps 2–3 follow in this entry.
+- **Decision:** the segmenter only proposes openings; `reflectors.decide` labels each one
+  `mirror`, `glass`, `doorway` or `unknown` from the capture's own geometry, may abstain,
+  and only a confirmed mirror is opaque. Step 1 (removes every wrong opaque decision seen):
+  - mirror check (`mirror_symmetry`): the control moves the reflection ±0.25 camera heights
+    along the plane normal (keeps floor, ceiling and side walls, as a doorway does);
+    score (raw − control) / (1 − control); only points ≥ 0.3 camera heights behind the
+    plane; the front cloud is SfM points, never depth seeds (the window matched its own
+    surface at 0.48);
+  - doorway veto first: consecutive cameras crossing the plane inside the opening, or
+    ≥ 5 and ≥ 10% of the SfM points behind it also observed from the far side;
+  - glass only with no mirror image *and* a sill (lower edge < 0.8 camera heights below
+    the median camera), otherwise `unknown`;
+  - Fresnel f0 0.8 only for confirmed mirrors (`carve.start_mirror_f0`); the viewer bake
+    applies f0 once and makes the surface's stack of overlapping Gaussians let
+    strength · f0 through (one Gaussian at α(1 − s·f0) left ~0.3 instead of 0.5 at f0 0.5);
+  - deterministic majority label; the 4-plane cap moves to `layer_planes` (after the
+    decision; every confirmed mirror kept; doorways never in the reflection layer, but in
+    `reflectors.json` for navigation). `VERSION` 4; `read_reflectors` reads older files.
+- **Rationale:** an opaque plane drops seeds and carves Gaussians behind it; a wrong one
+  deletes real rooms (new_home −1.4 dB). Abstaining costs only a missed mirror.
+- **Affected components:** `reflectors.py`, `splat_stage.py` (SfM count, `layer_planes`),
+  `splat/carve.py`, the reflection hook in `splat/train.py`, tests.
+- **Completion criteria:** synthetic regression tests per observed failure; on the hand
+  labels of vyas_room, new_home, m-block (and coorg), zero wrong opaque planes with both
+  depth sources.
+
 ## 12-11-26 07:15:00 IST — spacegen Round 2: geometry-first architecture
 
 - **Status:** adopted; built in work packages on branches off `feat/r2-glass-mirrors`,
