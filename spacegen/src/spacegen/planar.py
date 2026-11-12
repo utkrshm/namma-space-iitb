@@ -331,7 +331,7 @@ def to_world_plane(normal, offset, camera_to_world) -> tuple[np.ndarray, float]:
 
 
 def frame_evidence(
-    stereo, mono, labels, rays, camera_to_world, rng, sfm_pixels=None, stride: int = 4, **fit
+    stereo, mono, labels, rays, camera_to_world, rng, sfm_pixels=None, stride: int = 5, **fit
 ):
     """World-space plane hypotheses ``[(kind, normal, offset, Evidence)]`` of one frame.
 
@@ -506,6 +506,7 @@ class WorldSettings:
     snap_floor: float = 0.001  # ... plus this (relative to depth)
     level_rel: float = 0.02  # floors this close in height are one level
     manhattan_share: float = 0.6  # wall support near the dominant axes needed for Manhattan
+    kind_deg: float = 20.0  # hypotheses must face as their label says within this
     window: int = 10  # a frame's candidate planes: those seen within this many frames
     stereo_rel: float = 0.02  # a pixel's stereo depth must lie this close to its plane
     mono_rel: float = 0.04  # ... or its monocular depth, rescaled per frame and plane
@@ -676,6 +677,46 @@ def estimate_up(planes: list[WorldPlane], camera_up: np.ndarray) -> np.ndarray:
     column = 1 if sum(c[1] for c in candidates) > 0 else 2
     total = sum(c[column] * c[0] for c in candidates)
     return total / np.linalg.norm(total)
+
+
+def hypothesis_up(hypotheses: list[FramePlane], fallback: np.ndarray) -> np.ndarray:
+    """Up from the frames' floor and (negated) ceiling hypotheses, by voting: each one's
+    normal is a candidate, and the candidate with most support within 15° wins (weights:
+    stereo and SfM points plus one). Then the weighted mean within 15° of it, and within
+    10° of that. Camera axes are no guide: a walking phone points every way.
+    ``fallback`` when there are no floor or ceiling hypotheses."""
+    normals, weights = [], []
+    for h in hypotheses:
+        if h.kind != 1:
+            normals.append(h.normal if h.kind == 2 else -h.normal)
+            weights.append(1 + int((h.evidence.source != MONO).sum()))
+    if not normals:
+        return fallback / np.linalg.norm(fallback)
+    normals, weights = np.array(normals), np.array(weights, float)
+    close = normals @ normals.T > np.cos(np.radians(15))
+    up = normals[np.argmax(close.astype(float) @ weights)]
+    for limit in (15, 10):
+        chosen = normals @ up > np.cos(np.radians(limit))
+        total = (weights[chosen, None] * normals[chosen]).sum(0)
+        up = total / np.linalg.norm(total)
+    return up
+
+
+def plausible(hypotheses: list[FramePlane], up: np.ndarray, settings) -> list[FramePlane]:
+    """Hypotheses whose normal fits their label: floors facing up and ceilings down within
+    ``kind_deg``, walls within ``kind_deg`` of vertical. Monocular depth seen at a grazing
+    angle bends, and a region can mix a wall with the floor below it."""
+    limit = np.cos(np.radians(settings.kind_deg))
+    kept = []
+    for h in hypotheses:
+        along = h.normal @ up
+        if h.kind == 1:
+            ok = abs(along) < np.sin(np.radians(settings.kind_deg))
+        else:
+            ok = (along if h.kind == 2 else -along) > limit
+        if ok:
+            kept.append(h)
+    return kept
 
 
 def _allowed(free_score: float, settings: WorldSettings) -> float:
@@ -1016,9 +1057,12 @@ def world_planes(
             hypotheses.append(FramePlane(code, index, position, normal, offset, evidence))
     log(f"planar: {len(hypotheses)} plane hypotheses in {len(usable)} frames")
 
-    planes = cluster_planes(hypotheses, settings, rng)
     camera_up = -np.mean([solution.cameras[i].camera_to_world[:3, 1] for i in usable], axis=0)
-    up = estimate_up(planes, camera_up)
+    first_up = hypothesis_up(hypotheses, camera_up)
+    hypotheses = plausible(hypotheses, first_up, settings)
+    log(f"planar: {len(hypotheses)} hypotheses facing the right way")
+    planes = cluster_planes(hypotheses, settings, rng)
+    up = estimate_up(planes, first_up)
     counts = regularize(planes, up, settings)
     for k, plane in enumerate(planes):
         plane.id = k
