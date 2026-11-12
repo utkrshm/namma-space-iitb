@@ -53,8 +53,15 @@ Record substantive decisions and their implementation steps here before executio
     in a sliding window (stereo accuracy, mono smoothness); texture-gated trust;
     normals from one seam-free map; no stereo pixels at depth edges. MVSAnywhere
     becomes a normal stereo source of the depth stage, not a twin run.
-  - **WP3 training geometry** (`splat/train.py`, `planar.py`): from the training audit
-    (flat Gaussians, depth-normal consistency, plane masks, block seams).
+  - **WP3 training geometry** (training audit, 12-11): (a) `planar.py`: one plane per
+    wall / floor / ceiling in world space, rendered into each frame (per-frame planes
+    disagree by 2–3% between frames; own stereo by 0.5%), stereo kept where it agrees,
+    float32 targets; (b) `splat/train.py`, `splat/model.py`: a surface model — flat
+    Gaussians, normals from their orientation, depth–normal consistency, a distortion
+    term (gsplat's 2DGS rasteriser or the PGSR terms on 3DGS); (c) bilateral grid: its
+    smoothness term is 10³–10⁴× weaker than gsplat's and has no warm-up (cause of the
+    2–4 dB loss); (d) texture weight by relative contrast (wood-grain ridges on doors);
+    (e) captures up to ~1000 frames as one model, seed repeats.
   - **WP4 openings** (`reflectors.py`, `splat/carve.py`, `splat/reflect.py`): fair
     control (shift along the normal), only points well behind the plane, doorway veto
     (cameras walk through, or the far side sees the same points), plane search for
