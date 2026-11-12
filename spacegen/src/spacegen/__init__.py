@@ -6,6 +6,7 @@ from .contracts import Camera, look_at
 from .depth import align_metric_depth, near_inverse_depth
 from .exposure import CaptureExposure
 from .fill import fill_gaps
+from .floor import FloorEstimate, estimate_floor
 from .ingest import ingest
 from .mvs import compute_mvs, gap_seeds
 from .navmap import NavGrid, Route, build_navgrid, build_run, load_depth, route
@@ -13,6 +14,7 @@ from .pipeline import STAGES, run
 from .planar import planar_priors
 from .reflectors import find_reflectors
 from .reslice import reslice, run_solution
+from .scale import ScaleVote, estimate_scale
 from .scene_frame import SceneFrame, estimate_frame, run_frame
 from .sfm import Solution, load_solution, solve_cameras
 from .splat import GaussianModel, load_ply, render, save_ply, train_splat
@@ -24,10 +26,12 @@ __all__ = [
     "STAGES",
     "Camera",
     "CaptureExposure",
+    "FloorEstimate",
     "GaussianModel",
     "NavGrid",
     "PipelineConfig",
     "Route",
+    "ScaleVote",
     "SceneFrame",
     "Solution",
     "align_metric_depth",
@@ -36,7 +40,9 @@ __all__ = [
     "build_run",
     "compute_mvs",
     "compute_support",
+    "estimate_floor",
     "estimate_frame",
+    "estimate_scale",
     "fill_gaps",
     "find_reflectors",
     "find_transients",

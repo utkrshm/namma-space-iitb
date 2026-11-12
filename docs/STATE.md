@@ -6,6 +6,12 @@ Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Tim
 
 ## Current Focus
 
+**Round 2 WP1 (12-11-26 19:00 IST, branch `r2/floor-scale`):** the floor is now the
+lowest real surface (`spacegen.floor`), not the bed top: camera height ×1.62 on
+vyas_room, ×1.66 on m-block, new_home unchanged; `scene_frame.json` v2 records the
+evidence and a metres-per-unit estimate. Existing runs' v1 files are remade on next use;
+an A/B retrain on the new frame has not run yet.
+
 **Blocker (since 03-11-26 ~18:50 IST): the GPU is down.** `nvidia-smi` cannot get a
 device handle and CUDA finds no device; it needs an admin (reset, driver reload or a
 full power-off; see `outputs/automation/GPU_DOWN.md`). Everything below that needs the

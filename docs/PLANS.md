@@ -14,6 +14,38 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 12-11-26 19:00:00 IST — spacegen WP1: floor = lowest real surface; scale with evidence
+
+- **Status:** adopted on branch `r2/floor-scale`; A/B (retrain on the new frame) pending.
+- **Decision:** `spacegen.floor` replaces "the horizontal plane with most SfM points".
+  Sequential RANSAC finds horizontal layers below the cameras (tolerances in camera
+  heights, re-estimated until the camera height settles). A layer counts as a surface
+  only if it is ≥ 2× denser than parallel slabs 3–4 inlier widths away. Reflections are
+  rejected by three cues: mirror image of real points across a higher surface (vs a
+  shifted control), ≥ 80% of its plan cells under a higher surface (seen "through" an
+  opaque floor), or tracks < half the capture median below another surface. The floor
+  is the lowest surface; a higher one wins only when more cameras stand directly over
+  it *and* those cameras are raised above the lower one by ≥ half the gap (a floor
+  level; over a bed people do not raise the phone), or when it has ≥ 2× the lower one's
+  area and more cameras over it (furniture is smaller than its floor; coorg's mat
+  corridor, sunk 0.38 camera heights by the solve, otherwise won). Dense depth (MVSAnywhere, else own
+  MVS + fitted mono) is optional extra evidence. `scene_frame.json` v2 adds
+  `floor_confidence`, `floor_evidence`, `scale`. `spacegen.scale`: metres per unit from
+  the camera-height prior (1.5 ± 0.15 m) and pluggable `ScaleVote`s; DAV2-Metric is
+  reported but not used.
+- **Rationale and trade-offs:** physical cues (nothing is seen below a floor; people hold
+  the phone at their height above what they stand on) do not depend on texture.
+  Evidence on 12-11: vyas_room camera height 1.720 → 2.795 (×1.62, up 2.2°), m-block
+  8.060 → 13.368 (×1.66, up 3.3°), new_home unchanged (×1.002, 0.02°); overlays in
+  `outputs/spacegen/r2/wp1/`. Risk: a lower level visible only through an opening with
+  no camera over it would be taken as the floor.
+- **Affected components:** `floor.py`, `scale.py`, `scene_frame.py`,
+  `scripts/mvsanywhere_export.py`; every length in camera heights downstream grows ×1.6
+  on vyas_room and m-block (thresholds to re-check listed in the WP1 report).
+- **Completion criteria:** floor on the real floor in all captures (overlays), up within
+  0.5° of the hand refit; tests for bed, glossy floor, sparse floor, two levels, pitched
+  phone; A/B on the same cameras and held-out views before merging.
+
 ## 12-11-26 07:15:00 IST — spacegen Round 2: geometry-first architecture
 
 - **Status:** adopted; built in work packages on branches off `feat/r2-glass-mirrors`,

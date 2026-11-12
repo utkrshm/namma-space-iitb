@@ -37,7 +37,16 @@ These are also in `spacegen/contracts.py`.
 - **World:** the SfM frame, in arbitrary units. `scene_frame.json` adds a rotation to a
   gravity-aligned frame (z up, floor at z = 0) and the length unit *camera height*. Its
   area camera indices count all cameras of `splat/cameras.json` (training and held-out),
-  in order; `scene_frame.run_frame` reads it and remakes a file counted otherwise.
+  in order; `scene_frame.run_frame` reads it and remakes a file counted otherwise or
+  made by the old floor rule (`version` < 2). The floor (`floor.py`) is the lowest real
+  horizontal surface below the cameras: layers denser than the slabs beside them,
+  reflections under a glossy floor rejected (mirror test, seen through a higher
+  surface, short tracks), a higher surface kept only when the cameras over it are
+  raised (a floor level, not furniture); tolerances in camera heights.
+  `floor_confidence` and `floor_evidence` (every layer, its measures and verdict) say
+  why. `scale` (`scale.py`) gives `metres_per_unit` with an error bar: the
+  camera-height prior (1.5 ± 0.15 m, configurable) plus any extra `ScaleVote`; the
+  metric-depth vote and a ceiling-height check (2.4–3.2 m) are reported, not used.
 - **Camera:** OpenCV axes (x right, y down, z forward). `world_to_camera` is 4×4.
   Intrinsics refer to the stated width × height, with integer pixel centres.
 - **COLMAP:** pixel centres at (0.5, 0.5); `sfm.solve.load_solution` converts them.
