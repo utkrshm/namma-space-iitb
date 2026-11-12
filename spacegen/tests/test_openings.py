@@ -7,6 +7,9 @@ from spacegen.contracts import Camera, look_at
 from spacegen.reflectors import (
     MIRROR_MATCH,
     Evidence,
+    Symmetry,
+    _merge,
+    _surrounds,
     decide,
     layer_planes,
     majority_label,
@@ -23,6 +26,8 @@ H = 1.4  # camera height (world units)
 PLANE = [0.0, -1.0, 0.0, 0.0]
 AXES = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
 BOUNDS = [-0.6, 0.6, 0.0, 2.1]
+# Cues of a clear mirror image (see `decide`).
+MIRROR_CUES = {"symmetry": 0.9, "loose": 0.9, "behind_points": 1000, "bottom_below_cameras": 1.0}
 
 
 def room(rng, count=4000) -> np.ndarray:
@@ -85,9 +90,9 @@ def test_cameras_walking_through_an_opening_make_it_a_doorway():
     assert walk_through(through, PLANE, AXES, BOUNDS, H) == 1
     assert walk_through(beside, PLANE, AXES, BOUNDS, H) == 0
 
-    kind, _ = decide({"symmetry": 0.9, "walk_through": 1, "bottom_below_cameras": 1.0})
+    kind, _ = decide({**MIRROR_CUES, "walk_through": 1})
     assert kind == "doorway"
-    kind, _ = decide({"symmetry": 0.9, "walk_through": 0, "bottom_below_cameras": 1.0})
+    kind, _ = decide(dict(MIRROR_CUES))
     assert kind == "mirror"
 
 
@@ -121,7 +126,7 @@ def test_points_also_seen_from_the_far_side_make_a_doorway():
     )
     assert len(found) == len(behind) and not far_seen.any()
 
-    cues = {"symmetry": 0.9, "walk_through": 0, "far_seen": 60, "far_share": 1.0}
+    cues = {**MIRROR_CUES, "far_seen": 60, "far_share": 1.0}
     assert decide(cues)[0] == "doorway"
 
 
@@ -176,3 +181,79 @@ def test_old_reflector_files_still_read():
     value = read_reflectors(old)
     assert value["kinds"] == ["floor", "mirror", "unknown", "unknown"]
     assert value["labels"] == [None, "mirror", "mirror", "windowpane"]
+
+
+def corridor(rng, count=400) -> np.ndarray:
+    """A corridor behind the doorway continuing the room's floor, ceiling and side wall,
+    with a back wall 4 m behind it."""
+    return np.concatenate(
+        [
+            np.c_[rng.uniform(-1.5, 1.5, count), rng.uniform(0.1, 4, count), np.zeros(count)],
+            np.c_[rng.uniform(-1.5, 1.5, count), rng.uniform(0.1, 4, count), np.full(count, 2.6)],
+            np.c_[np.full(count, -1.5), rng.uniform(0.1, 4, count), rng.uniform(0, 2.6, count)],
+            np.c_[rng.uniform(-1.5, 1.5, count), np.full(count, 4.0), rng.uniform(0, 2.6, count)],
+        ]
+    )
+
+
+def test_the_plane_search_finds_a_mirror_whose_wall_plane_is_off():
+    """The vyas wardrobe mirror scored 0.07 on its fitted plane and stayed a hole: a few
+    degrees of plane error move reflected points far more than the match distance. The
+    search over yaw and offset recovers the mirror and its plane; a doorway into a
+    corridor stays below the mirror threshold at every plane tried."""
+    rng = np.random.default_rng(7)
+    points = room(rng)
+    seen = points[rng.choice(len(points), 1500, replace=False)]
+    mirror = seen * [1, -1, 1] + rng.normal(0, 0.01, seen.shape)
+    symmetry = Symmetry(points, H)
+    up = [0.0, 0.0, 1.0]
+
+    # The fitted plane: 6° and 8 cm off the true wall y = 0.
+    angle = np.radians(6.0)
+    off = [np.sin(angle), -np.cos(angle), 0.0, -0.08]
+    assert symmetry.score(mirror, off)["score"] < 0.1
+    found = symmetry.search(mirror, off, AXES, BOUNDS, up)
+    assert found["score"] > 2 * MIRROR_MATCH and found["stable"] > 2 * MIRROR_MATCH
+    normal = np.asarray(found["plane"][:3])
+    assert np.degrees(np.arccos(abs(normal @ [0, -1, 0]))) < 2.5
+    assert abs(found["plane"][3]) < 0.05
+
+    doorway = symmetry.search(corridor(rng), PLANE, AXES, BOUNDS, up)
+    assert doorway["score"] < MIRROR_MATCH, doorway["score"]
+
+
+def test_a_mirror_and_archways_on_one_wall_stay_apart():
+    """new_home: a mirror and two archways along one wall line merged into one rectangle
+    (single linkage with a growing spread). Openings separated by wall stay apart; the
+    regions of one opening from several frames still merge."""
+    rng = np.random.default_rng(8)
+
+    def region(stem, u_low, u_high, kind):
+        points = np.c_[rng.uniform(u_low, u_high, 200), np.zeros(200), rng.uniform(0.2, 2.0, 200)]
+        normal = np.array([0.0, -1.0, 0.0])
+        return {"normal": normal, "points": points, "kind": kind, "stem": stem, "index": 0}
+
+    candidates = [region(f"{i:05d}", -0.5, 0.5, "mirror") for i in range(3)]
+    candidates += [region(f"{i:05d}", 1.4, 2.4, "windowpane") for i in range(3, 6)]
+    candidates += [region(f"{i:05d}", 3.3, 4.3, "windowpane") for i in range(6, 9)]
+    merged = _merge(candidates, np.array([0.0, 0.0, 1.0]), H)
+    assert len(merged) == 3
+    assert sorted(m["frames"] for m in merged) == [3, 3, 3]
+    assert {m["kind"] for m in merged} == {"mirror", "windowpane"}
+
+
+def test_a_region_cut_by_the_image_border_gets_no_ring_plane():
+    """A window cut by the image border has wall on one side only; its ring plane came
+    out 39–57° off the wall."""
+    import cv2
+
+    def ring_of(region):
+        grown = cv2.dilate(region.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=3)
+        return grown.astype(bool) & ~region
+
+    inside = np.zeros((120, 80), bool)
+    inside[30:70, 20:50] = True
+    cut = np.zeros((120, 80), bool)
+    cut[30:70, 55:80] = True
+    assert _surrounds(ring_of(inside), inside)
+    assert not _surrounds(ring_of(cut), cut)
