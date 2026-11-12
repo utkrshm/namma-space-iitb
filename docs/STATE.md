@@ -182,6 +182,14 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 
 ## Current Progress
 
+### WP2 depth fusion (`r2/depth-fusion`)
+
+- **Recorded `12-11-26 18:37:32 IST`:** tilted monocular fits with rejection of
+  non-positive fits, `spacegen/src/spacegen/depth_fusion.py` (one fused prior per
+  image), training and seeds consume it; MVSAnywhere (`depth/mvsa`) is a stereo source
+  chosen by `splat.stereo_source` (no twin run). CPU validation on the three captures in
+  `outputs/spacegen/r2/wp2/`; training A/B not run yet.
+
 ### Dense SfM and photoreal splatting on Coorg (`feat/dense-sfm-splat`)
 
 - **Recorded `28-10-26 21:13:39 IST`:** 927 frames (4 per second plus the 161 geometry frames) were
