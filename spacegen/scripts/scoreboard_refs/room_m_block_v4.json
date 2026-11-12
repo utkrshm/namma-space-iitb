@@ -1,0 +1,12 @@
+{
+ "run": "room_m_block_v4",
+ "source": "hand-written: this room has no mirrors",
+ "note": "n·x + d = 0 with n towards the cameras; world frame of the run's SfM. kinds: mirror | window | doorway; labels: checked | unchecked.",
+ "tau": 0.05,
+ "planes": [],
+ "axes": [],
+ "bounds": [],
+ "kinds": [],
+ "labels": [],
+ "notes": []
+}
