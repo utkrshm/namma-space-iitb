@@ -739,9 +739,40 @@ def regularize(planes: list[WorldPlane], up: np.ndarray, settings: WorldSettings
     """Optional regularities (see the module docstring), each gated by the residual.
     Returns per rule how many planes it was tried on and how many it changed."""
     counts = {
-        rule: {"tried": 0, "fired": 0} for rule in ("level", "one_level", "vertical", "manhattan")
+        rule: {"tried": 0, "fired": 0}
+        for rule in ("level", "one_level", "merge", "vertical", "manhattan")
     }
     near = np.sin(np.radians(settings.snap_deg))
+
+    # Near-duplicates of one surface that clustering kept apart (each side's monocular
+    # offset just over the limit): one plane when their joint fit is as good.
+    merged = True
+    while merged:
+        merged = False
+        for a, b in itertools.combinations(planes, 2):
+            if a.kind != b.kind or a.normal @ b.normal < np.cos(np.radians(settings.snap_deg)):
+                continue
+            if not _boxes_touch(a.box, b.box, settings.margin):
+                continue
+            scale = float(np.median(np.r_[a.evidence.scale, b.evidence.scale]))
+            if abs(a.offset - b.offset) > settings.mono_offset_rel * scale:
+                continue
+            counts["merge"]["tried"] += 1
+            joined = Evidence.join([a.evidence, b.evidence])
+            normal, offset = robust_plane(joined, a.normal, settings.mono_weight)
+            residual = plane_residual(joined, normal, offset, settings.mono_weight)
+            if residual["score"] > _allowed(max(a.free_score, b.free_score), settings):
+                continue
+            counts["merge"]["fired"] += 1
+            a.normal, a.offset, a.evidence, a.residual = normal, offset, joined, residual
+            a.members += b.members
+            a.frames += b.frames
+            a.box = _union(a.box, b.box)
+            a.free_score = residual["score"]
+            a.rules = sorted(set(a.rules) | {"merge"})
+            planes.remove(b)
+            merged = True
+            break
 
     # Floors and ceilings level.
     for plane in planes:

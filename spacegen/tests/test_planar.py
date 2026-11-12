@@ -15,6 +15,7 @@ from spacegen.planar import (
     FramePlane,
     WorldPlane,
     WorldSettings,
+    _box,
     cluster_planes,
     planar_priors,
     plane_residual,
@@ -245,7 +246,7 @@ def wall_plane(tilt_deg, noise, rng, yaw_deg=0.0):
     centre = 2 * np.array([np.cos(yaw), np.sin(yaw), 0]) * -1 + np.array([0, 0, 1.25])
     offset = -float(normal @ centre)
     evidence = patch(normal, offset, centre, 2.5, 3000, rng, noise=noise)
-    plane = WorldPlane(1, normal, offset, [0], evidence)
+    plane = WorldPlane(1, normal, offset, [0], evidence, _box(evidence))
     plane.residual = plane_residual(evidence, normal, offset)
     plane.free_score = plane.residual["score"]
     return plane
