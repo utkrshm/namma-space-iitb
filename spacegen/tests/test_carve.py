@@ -345,3 +345,12 @@ def _mirror_pixels(camera: Camera, planes: dict) -> torch.Tensor:
         & (v > bounds[2] + margin)
         & (v < bounds[3] - margin)
     )
+
+
+def test_only_a_confirmed_mirror_is_opaque():
+    from spacegen.reflectors import MIRROR_MATCH, is_opaque
+
+    assert is_opaque("mirror", MIRROR_MATCH + 0.1)
+    assert not is_opaque("mirror", MIRROR_MATCH / 2)  # the segmenter's label alone
+    assert not is_opaque("mirror", None)
+    assert not is_opaque("windowpane", 0.0)

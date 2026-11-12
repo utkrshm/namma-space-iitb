@@ -50,14 +50,16 @@ GLASS = {"windowpane": False, "screen door": False, "glass": False, "mirror": Tr
 NO_BOUNDS = [-1e30, 1e30, -1e30, 1e30]
 # Mirror check: how near (camera heights) a reflected point must land to a front point,
 # and the shares that make a plane a mirror or see-through glass. Between the two, the
-# segmenter's label stands.
+# segmenter's label stands, but only a confirmed mirror (match >= MIRROR_MATCH) is
+# opaque: an opaque plane drops seed points and carves Gaussians behind it, and an
+# unconfirmed "mirror" merged with a doorway carved away the next room (new_home).
 MATCH_DISTANCE = 0.05
 CONTROL_SHIFT = 0.25
 DIAGONALS = ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))
 MIRROR_MATCH = 0.25
 GLASS_MATCH = 0.05
 # Bump when the cached reflectors.json would differ for the same inputs.
-VERSION = 2
+VERSION = 3
 
 
 def find_reflectors(
@@ -125,7 +127,7 @@ def find_reflectors(
             result["kinds"].append(kind)
             result["axes"].append(plane["axes"])
             result["bounds"].append(plane["bounds"])
-            result["opaque"].append(GLASS[kind])
+            result["opaque"].append(is_opaque(kind, match))
             result["frames"].append(plane["frames"])
             result["mirror_match"].append(match)
             result.setdefault("stems", {})[len(result["planes"]) - 1] = plane["stems"]
@@ -188,6 +190,11 @@ def classify(kind: str, match: float | None) -> str:
     if kind == "mirror" and match <= GLASS_MATCH:
         return "glass"
     return kind
+
+
+def is_opaque(kind: str, match: float | None) -> bool:
+    """A mirror the mirror check confirms; never on the segmenter's label alone."""
+    return GLASS[kind] and match is not None and match >= MIRROR_MATCH
 
 
 def _without_floor(result: dict, floor: bool) -> dict | None:
