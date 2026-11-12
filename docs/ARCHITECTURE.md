@@ -370,6 +370,34 @@ similarities from shared 3D points), for a fine-tune instead of retraining. `vis
 measures each Gaussian's blending weight in the training views and prunes those that
 never show.
 
+### World planes (`spacegen.planar`)
+
+`spacegen.planar` gives every wall, floor and ceiling one plane in the SfM world, for
+the splat's depth prior (`splat.planar_prior`) and for the navigation and opening
+stages. Each training frame is segmented (Mask2Former, ADE20K; labels cached in
+`depth/planar_labels/`), each region gets per-frame RANSAC plane hypotheses, and
+hypotheses of one surface are clustered in world space: same side (normals point
+towards the cameras that saw them, so the two faces of a wall stay apart), normals
+within 8°, stereo/SfM points within 2 % of their camera distance (monocular-only
+hypotheses 5 %), overlapping extents. One plane per cluster is refitted from all frames
+(stereo and SfM points first, monocular depth only to break ties; Cauchy weights).
+Optional regularities, kept only when the robust residual grows by less than 10 % +
+0.1 % of depth: floors and ceilings level, same-height floors one level, walls
+vertical, walls snapped to the dominant direction (Manhattan, only when 60 % of wall
+support lies within 5° of it). The planes are rendered into every frame; a pixel takes
+its plane only where its own depth agrees (stereo within 2 %, monocular depth after one
+rescale per frame and plane within 4 %).
+
+Outputs (`depth/planar/`): `<stem>.npz` with `inverse` (float32 inverse z-depth, SfM
+units, 0 off planes), `planar` (bool) and `plane` (int16 world plane id, −1 none) — the
+contract `splat.train.Priors` reads; `planes.json` (contract in
+`planar.planes_document`: `up`, and per plane `id`, `kind`, `normal` pointing into the
+room, `offset` with `n·x + offset = 0`, `polygon` and `bounds` of the observed part,
+for walls a plan `segment` and `heights`, `frames`, `support` per source, `residual`
+relative to depth, `rules` applied); `summary.json` (mode, settings, counts).
+`splat.planar_world=false` restores the earlier per-frame planes (float16, no
+`planes.json`); the folder holds one mode at a time and is rewritten when it changes.
+
 ### Scene geometry: mesh / TSDF
 
 Explicit geometry represents surfaces and spatial boundaries for collision checking and navigation. A mesh describes surfaces with vertices and faces. A truncated signed distance field (TSDF) stores distances near observed surfaces and can support fusion and mesh extraction. This representation supplies geometric information that a photorealistic rendering alone does not establish.

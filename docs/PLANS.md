@@ -14,6 +14,21 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 12-11-26 13:30:00 IST — spacegen WP3a: world-space wall, floor and ceiling planes
+
+- **Status:** implemented behind `splat.planar_world` (default true, used only with
+  `splat.planar_prior=true`); A/B pending.
+- **Decision:** replace the per-frame RANSAC planes with one plane per physical surface
+  in world space (`spacegen.planar`): per-frame hypotheses → up by voting among floor
+  and ceiling hypotheses → hypotheses facing against their label dropped → clustering
+  (same side, 8°, 2 % trusted / 5 % mono offset, touching extents) → robust refit
+  (stereo + SfM first) → gated regularities (level, one level, vertical, Manhattan) →
+  rendered per frame where the pixel's own depth agrees; float32 targets; `planes.json`
+  for navigation and openings.
+- **Rationale:** per-frame planes of one wall disagree by ~2 % of depth (audit_splat §1)
+  and float16 storage adds 2.6° normal noise (§5).
+- **Affected components:** `planar.py`, `config.py` (`planar_world`,
+  `planar_keep_stereo`), `splat_stage.py`; `splat/train.py` unchanged.
 ## 12-11-26 19:00:00 IST — spacegen WP1: floor = lowest real surface; scale with evidence
 
 - **Status:** adopted on branch `r2/floor-scale`; A/B (retrain on the new frame) pending.
