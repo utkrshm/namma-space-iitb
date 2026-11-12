@@ -12,7 +12,12 @@ Outputs:
 - ``<out>/depth/<image stem>.npy``: float16 relative inverse depth on the image grid
   divided by ``downscale``;
 - ``<out>/depth/alignment.json``: per image stem, ``a`` and ``b`` with inverse depth in
-  SfM units = a · mono + b, the number of SfM points used and the median relative error;
+  SfM units = a · mono + b, the number of SfM points used and the median relative error.
+  Files written since the tilt fit also hold, per image, ``tilt``: ``{"a", "b", "c", "d",
+  "error", "heldout_error"}`` with inverse depth = a · mono + b + c · u + d · v
+  (`tilted_inverse_depth`), or ``null`` when that fit failed its checks, and
+  ``heldout_error`` / ``nonpositive`` for the plain fit. Older files lack these keys and
+  still load; ``a`` and ``b`` always keep their meaning;
 - ``<out>/depth/metric/<image stem>.npy``: float16 metric depth in metres (Depth Anything
   V2 Metric Indoor) on the same grid, and ``metric/scale.json``: per image stem, ``scale``
   (SfM units per metre) and ``near`` (the inverse depth of its nearest SfM points, 98th
@@ -118,6 +123,96 @@ def fit_inverse_depth(mono: np.ndarray, inverse: np.ndarray, rounds: int = 2):
     return float(a), float(b), float(np.median(error))
 
 
+def pixel_tilt(pixel_x, pixel_y, width: int, height: int):
+    """``(u, v)`` of integer pixel centres on a ``width`` × ``height`` grid, the tilt
+    coordinates of `fit_tilted_inverse_depth`: x / width − 0.5 and y / height − 0.5, so
+    they run from −0.5 to 0.5 across the image whatever its resolution."""
+    return pixel_x / width - 0.5, pixel_y / height - 0.5
+
+
+def fit_tilted_inverse_depth(mono, u, v, inverse, rounds: int = 2):
+    """``(a, b, c, d)`` with inverse depth ≈ a · mono + b + c · u + d · v, and the median
+    relative residual.
+
+    A plane's inverse depth is linear in the pixel, so the two tilt terms keep planes
+    planar while absorbing the network's tilt and field-of-view bias, which one scale and
+    shift cannot (held-out error at SfM points fell by about a third on three captures).
+    Robust as `fit_inverse_depth`: refitted ``rounds`` times on the best 80% of the points.
+    Residuals are relative (weighted by depth), as the error is measured.
+    """
+    design = np.stack((mono, np.ones_like(mono), u, v), 1).astype(np.float64)
+    weight = 1 / np.maximum(inverse, 1e-9)
+    keep = np.ones(len(mono), bool)
+    for _ in range(rounds + 1):
+        coefficients, *_ = np.linalg.lstsq(
+            design[keep] * weight[keep, None], inverse[keep] * weight[keep], rcond=None
+        )
+        residual = np.abs(design @ coefficients - inverse) * weight
+        keep = residual <= np.percentile(residual, 80)
+    return tuple(float(c) for c in coefficients), float(np.median(residual))
+
+
+def tilted_inverse_depth(mono, entry: dict):
+    """Fitted inverse depth (SfM units) of a monocular map [H,W] from an `alignment.json`
+    entry: its ``tilt`` fit when present, else ``a · mono + b``. Works on numpy arrays and
+    torch tensors."""
+    tilt = entry.get("tilt")
+    if not tilt:
+        return entry["a"] * mono + entry["b"]
+    height, width = mono.shape
+    if isinstance(mono, torch.Tensor):
+        ys = torch.arange(height, device=mono.device, dtype=mono.dtype)[:, None]
+        xs = torch.arange(width, device=mono.device, dtype=mono.dtype)[None]
+    else:
+        ys = np.arange(height, dtype=np.float32)[:, None]
+        xs = np.arange(width, dtype=np.float32)[None]
+    u, v = pixel_tilt(xs, ys, width, height)
+    return tilt["a"] * mono + tilt["b"] + tilt["c"] * u + tilt["d"] * v
+
+
+def nonpositive_share(inverse) -> float:
+    """Share of pixels whose fitted inverse depth is ≤ 0 (points at or behind infinity)."""
+    return float((inverse <= 0).mean())
+
+
+def _image_fits(mono, pixel, z, stem: str, max_error: float, max_nonpositive: float):
+    """Plain and tilted fits of one image (see `align_depth_maps`)."""
+    height, width = mono.shape
+    sampled = mono[pixel[:, 1], pixel[:, 0]]
+    u, v = pixel_tilt(pixel[:, 0].astype(np.float64), pixel[:, 1].astype(np.float64), width, height)
+    inverse = 1 / z
+
+    # Held-out error: fit on 80% of the points (fixed per image), score the other 20%.
+    rng = np.random.default_rng(sum(map(ord, stem)))
+    held = rng.random(len(z)) < 0.2
+    fit_on = ~held
+    a, b, error = fit_inverse_depth(sampled, inverse)
+    entry = {"a": a, "b": b, "points": len(z), "error": error}
+    entry["nonpositive"] = nonpositive_share(a * mono + b)
+    if held.sum() >= 5 and fit_on.sum() >= 10:
+        a_h, b_h, _ = fit_inverse_depth(sampled[fit_on], inverse[fit_on])
+        predicted = 1 / np.maximum(a_h * sampled[held] + b_h, 1e-9)
+        entry["heldout_error"] = float(np.median(np.abs(predicted - z[held]) / z[held]))
+
+    coefficients, tilt_error = fit_tilted_inverse_depth(sampled, u, v, inverse)
+    tilt = dict(zip("abcd", coefficients, strict=True))
+    tilt["error"] = tilt_error
+    if held.sum() >= 5 and fit_on.sum() >= 10:
+        held_out, _ = fit_tilted_inverse_depth(
+            sampled[fit_on], u[fit_on], v[fit_on], inverse[fit_on]
+        )
+        predicted = np.stack((sampled[held], np.ones(held.sum()), u[held], v[held]), 1) @ held_out
+        tilt["heldout_error"] = float(
+            np.median(np.abs(1 / np.maximum(predicted, 1e-9) - z[held]) / z[held])
+        )
+    tilt_share = nonpositive_share(tilted_inverse_depth(mono, {"tilt": tilt}))
+    # A fit that puts pixels at or behind infinity has extrapolated out of its points'
+    # range (m-block 00209–00214 had 13–65% such pixels); it is no target.
+    usable = tilt["a"] > 0 and tilt_error <= max_error and tilt_share <= max_nonpositive
+    entry["tilt"] = tilt if usable else None
+    return entry
+
+
 def observed_points(camera, points: np.ndarray, size: tuple[int, int]):
     """Pixels (x, y) and depths of world ``points`` that land inside an image of ``size`` (w, h)."""
     width, height = size
@@ -136,25 +231,48 @@ def observed_points(camera, points: np.ndarray, size: tuple[int, int]):
     return pixel[inside], z[inside]
 
 
-def align_depth_maps(solution, depth_dir, min_points: int = 30, max_error: float = 0.15) -> dict:
+def align_depth_maps(
+    solution,
+    depth_dir,
+    min_points: int = 30,
+    max_error: float = 0.15,
+    max_nonpositive: float = 0.005,
+) -> dict:
     """Fit each image's monocular inverse depth to the SfM points that image observes.
 
-    Output: ``<depth_dir>/alignment.json``, ``{image stem: {"a", "b", "points", "error"}}``
-    with inverse depth (SfM units) = a · mono + b. Images with fewer than ``min_points``
-    points, a ≤ 0, or a median relative error above ``max_error`` get no entry; training
-    falls back to a scale-free comparison for them. An existing file is kept.
+    Output: ``<depth_dir>/alignment.json``, ``{image stem: entry}`` (see the module
+    docstring). Per image:
+    - ``a``, ``b``: the plain fit, inverse depth (SfM units) = a · mono + b, as before;
+    - ``tilt``: the fit with tilt terms (`fit_tilted_inverse_depth`), or None when its
+      a ≤ 0, its error is above ``max_error`` or more than ``max_nonpositive`` of the
+      image's pixels get inverse depth ≤ 0;
+    - ``heldout_error`` (plain) and ``tilt.heldout_error``: median relative error at the
+      20% of the SfM points left out of a second fit;
+    - ``nonpositive``: the plain fit's share of pixels with inverse depth ≤ 0.
+
+    Images with fewer than ``min_points`` points get no entry. So does an image when
+    neither fit is usable (the plain fit as before: a ≤ 0 or error above ``max_error``;
+    files written since the tilt fit also reject a plain fit with more than
+    ``max_nonpositive`` non-positive pixels unless its tilt fit is usable). Training falls
+    back to a scale-free comparison for those. An existing file is kept; one written
+    before the tilt fit gets ``tilt`` added to its entries (``a`` and ``b`` unchanged, no
+    entries added or removed), so a run's old prior stays reproducible.
     """
     target = Path(depth_dir) / "alignment.json"
-    if target.exists():
-        return json.loads(target.read_text())
+    old = json.loads(target.read_text()) if target.exists() else None
+    if old is not None and all("tilt" in e or e.get("source") for e in old.values()):
+        return old
     per_camera: list[list[int]] = [[] for _ in solution.cameras]
     for point, views in enumerate(solution.point_views):
         for view in views:
             per_camera[view].append(point)
 
-    fits = {}
+    fits = {} if old is None else dict(old)
     for index, path in enumerate(solution.image_paths):
-        depth_path = Path(depth_dir) / (path.stem + ".npy")
+        stem = path.stem
+        if old is not None and (stem not in old or "tilt" in old[stem] or old[stem].get("source")):
+            continue
+        depth_path = Path(depth_dir) / (stem + ".npy")
         if not depth_path.exists() or len(per_camera[index]) < min_points:
             continue
         mono = np.load(depth_path).astype(np.float32)
@@ -164,9 +282,18 @@ def align_depth_maps(solution, depth_dir, min_points: int = 30, max_error: float
         )
         if len(z) < min_points:
             continue
-        a, b, error = fit_inverse_depth(mono[pixel[:, 1], pixel[:, 0]], 1 / z)
-        if a > 0 and error <= max_error:
-            fits[path.stem] = {"a": a, "b": b, "points": len(z), "error": error}
+        entry = _image_fits(mono, pixel, z, stem, max_error, max_nonpositive)
+        if old is not None:
+            # Upgrade: keep the old plain fit exactly, only add the new fields.
+            fits[stem] = {**old[stem], **{k: v for k, v in entry.items() if k not in old[stem]}}
+            continue
+        plain = entry["a"] > 0 and entry["error"] <= max_error
+        if plain and (entry["nonpositive"] <= max_nonpositive or entry["tilt"] is not None):
+            fits[stem] = entry
+    for entry in fits.values():
+        # Entries the upgrade could not refit (too few points now) are marked as checked.
+        if not entry.get("source"):
+            entry.setdefault("tilt", None)
     write_text_atomic(target, json.dumps(fits, indent=1) + "\n")
     return fits
 
