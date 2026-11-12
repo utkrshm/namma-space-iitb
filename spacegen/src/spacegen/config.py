@@ -171,6 +171,12 @@ class SplatConfig:
     # the bending monocular depth there, at full weight and with a normal target on every
     # plane pixel. Off until it beats the default on held-out views.
     planar_prior: bool = False
+    # With the planar prior: one plane per wall, floor and ceiling in world space, fitted
+    # to all frames and rendered into each (world mode); false keeps the earlier planes
+    # fitted per frame. Stereo depth within ``planar_keep_stereo`` (relative) of its world
+    # plane stays the target there; 0 gives every plane pixel the plane.
+    planar_world: bool = True
+    planar_keep_stereo: float = 0.005
     # Pixels at or above this level in a channel are clipped by the sensor (blown-out
     # windows); there the render is only penalized for being darker. Above 1 disables.
     saturation_level: float = 0.98

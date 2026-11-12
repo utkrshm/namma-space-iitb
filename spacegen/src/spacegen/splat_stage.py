@@ -43,9 +43,17 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
         )
         align_metric_depth(solution, depth_dir)
     if config.splat.planar_prior and depth_dir is not None and not finished:
-        from .planar import planar_priors
+        from .planar import WorldSettings, planar_priors
 
-        planar_priors(solution, train, depth_dir, device, log)
+        planar_priors(
+            solution,
+            train,
+            depth_dir,
+            device,
+            log,
+            world=config.splat.planar_world,
+            settings=WorldSettings(keep_stereo=config.splat.planar_keep_stereo),
+        )
     transients = config.splat.transient_views > 0 and depth_dir is not None and not finished
     if transients:
         from .transients import find_transients
