@@ -9,28 +9,39 @@ solid, a doorway must stay free).
    found, only step 2 runs.
 2. **Candidate openings.** A semantic segmenter (Mask2Former trained on ADE20K) marks
    ``windowpane``, ``screen door``, ``glass`` and ``mirror`` pixels in up to ``max_frames``
-   training frames. It only *proposes*: its label is kept in ``labels`` and never makes a
-   plane opaque. Each region's plane is fitted (RANSAC, near-vertical normals) to the depth
-   just *around* it (the wall and frame it sits in); the region's pixels, cast onto that
-   plane, give its extent. Regions seen in at least ``min_frames`` frames on one plane are
-   merged into one opening.
+   training frames (`segment_frames`). It only *proposes*: its label is kept in
+   ``labels``. Each region's plane is fitted (RANSAC, near-vertical normals, facing the
+   camera within ``MAX_FACING``, one random state per frame) to the depth just *around*
+   it, from one depth source only: stereo where it covers half the ring, else the fitted
+   monocular depth. Regions touching the image border, or whose ring does not surround
+   them, are skipped. The region's pixels, cast onto the plane, give its extent.
+   `_merge` groups regions per wall (``MERGE_ANGLE``, ``MERGE_OFFSET``) and splits a wall
+   where at least ``MERGE_GAP`` lies between regions; openings seen in at least
+   ``min_frames`` frames are kept.
 3. **Decision from the capture's own geometry** (`opening_cues`, `decide`). ``V`` are the
    points seen *through* the opening at least ``DEEP_BEHIND`` camera heights behind it
-   (measured depth of the region's pixels, and SfM points whose observations cross it);
-   the front cloud is SfM points only (depth seeds are the region's own depth and would
-   match themselves). Cues:
+   (stereo depth of the region's pixels, and SfM points that two cameras observe through
+   it). The front cloud is SfM points plus stereo points outside glass from the segmented
+   frames, never depth seeds or monocular depth (a window's own depth matched itself).
+   Cues:
    - ``symmetry`` (C1): reflected across the plane, how much better ``V`` lands on front
      points than when the reflection is moved ``CONTROL_SHIFT`` along the normal,
      normalised as (raw − control) / (1 − control). Moving along the normal keeps the
      floor, ceiling and side walls (perpendicular to the plane) on themselves, as a
-     doorway into a corridor does, so only a mirror image scores.
+     doorway into a corridor does, so only a mirror image scores. The plane is searched
+     (`Symmetry.search`: yaw ±``SEARCH_YAW``°, offset ±``SEARCH_OFFSET``): ``symmetry`` is
+     the best plane's score, ``loose`` the same at twice the match distance,
+     ``symmetry_at_plane`` the fitted plane's, ``yaw``/``shift`` the best plane's offsets.
+     A confirmed mirror takes the best plane.
    - ``walk_through`` and ``far_seen`` / ``far_share`` (C2): consecutive camera positions
      that cross the plane inside the opening, and ``V``'s SfM points that a camera on the
      far side also observes. Either makes it a **doorway**, checked first.
-   - ``depth_behind`` (C4): median distance of ``V`` behind the plane.
+   - ``depth_behind`` (C4): median distance of ``V`` behind the plane; ``behind_points``.
    - ``bottom_below_cameras``: how far the opening's lower edge lies below the median
      camera; a doorway reaches the floor (≈ 1), a window has a sill.
-   The rules may abstain (``unknown``): only a confident mirror is opaque.
+   The rules may abstain (``unknown``): only a confident mirror is opaque. The
+   photographer cue (C3) is not used: the segmenter labels a person seen in a mirror
+   as ``mirror``.
 
 Thresholds are in camera heights (the median camera height above the floor of
 `scene_frame`; at a true camera height of 1.4 m, 0.3 is 42 cm). They assume the floor
@@ -118,6 +129,10 @@ SEARCH_POINTS = 2000
 MIN_PEAK = 4.0
 # A confirmed mirror needs at least this many points behind it.
 MIN_MIRROR_POINTS = 200
+# Without the segmenter's mirror label, the fitted plane itself must show this much
+# of a mirror image: the search's best of 273 planes found floor-to-ceiling glass
+# doors (new_home) at 0.57-0.73 while their fitted planes scored below 0.
+UNLABELLED_AT_PLANE = 0.15
 # Bump when the cached reflectors.json would differ for the same inputs.
 VERSION = 4
 
@@ -205,7 +220,7 @@ def find_reflectors(
         for plane in found:
             if plane["frames"] < min_frames:
                 continue
-            cues = opening_cues(plane, evidence, symmetry)
+            cues = {"label": plane["kind"], **opening_cues(plane, evidence, symmetry)}
             kind, confidence = decide(cues)
             # A confirmed mirror takes the plane that mirrors the room best.
             surface = cues.pop("refined_plane", None) if kind == "mirror" else None
@@ -517,7 +532,8 @@ def decide(cues: dict) -> tuple[str, float]:
     1. doorway: a walk-through, or points behind it also seen from the far side;
     2. mirror: symmetry (best plane of the search) ≥ ``MIRROR_MATCH`` at the match
        distance and at twice it, with ``MIN_MIRROR_POINTS`` behind (the only opaque
-       kind; the search maximum of a few points can reach 0.24 by chance);
+       kind; the search maximum of a few points can reach 0.24 by chance), and either
+       the segmenter's label ``mirror`` or ``UNLABELLED_AT_PLANE`` at the fitted plane;
     3. glass: no mirror image (symmetry ≤ ``GLASS_MATCH``) and a lower edge above the
        floor (a sill), so it cannot be an open doorway;
     4. unknown otherwise (no carving, no change of Fresnel f0)."""
@@ -534,6 +550,10 @@ def decide(cues: dict) -> tuple[str, float]:
         and loose is not None
         and loose >= MIRROR_MATCH
         and cues.get("behind_points", 0) >= MIN_MIRROR_POINTS
+        and (
+            cues.get("label") == "mirror"
+            or (cues.get("symmetry_at_plane") or -math.inf) >= UNLABELLED_AT_PLANE
+        )
     ):
         cues["rule"] = "mirror image"
         return "mirror", min(1.0, 0.9 * min(symmetry, loose) / MIRROR_MATCH)

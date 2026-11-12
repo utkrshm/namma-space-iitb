@@ -27,7 +27,13 @@ PLANE = [0.0, -1.0, 0.0, 0.0]
 AXES = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
 BOUNDS = [-0.6, 0.6, 0.0, 2.1]
 # Cues of a clear mirror image (see `decide`).
-MIRROR_CUES = {"symmetry": 0.9, "loose": 0.9, "behind_points": 1000, "bottom_below_cameras": 1.0}
+MIRROR_CUES = {
+    "label": "mirror",
+    "symmetry": 0.9,
+    "loose": 0.9,
+    "behind_points": 1000,
+    "bottom_below_cameras": 1.0,
+}
 
 
 def room(rng, count=4000) -> np.ndarray:
@@ -257,3 +263,13 @@ def test_a_region_cut_by_the_image_border_gets_no_ring_plane():
     cut[30:70, 55:80] = True
     assert _surrounds(ring_of(inside), inside)
     assert not _surrounds(ring_of(cut), cut)
+
+
+def test_glass_needs_a_mirror_image_at_its_own_plane_to_be_a_mirror():
+    """Floor-to-ceiling glass doors to a balcony (segmenter: windowpane) reached 0.57-0.73
+    at the best of the searched planes while their fitted plane scored below 0. Without
+    the segmenter's mirror label, the fitted plane must show the mirror image too."""
+    door = {**MIRROR_CUES, "label": "windowpane", "symmetry_at_plane": -0.06}
+    assert decide(dict(door))[0] == "unknown"
+    assert decide({**door, "symmetry_at_plane": 0.21})[0] == "mirror"
+    assert decide({**MIRROR_CUES, "symmetry_at_plane": -1.9})[0] == "mirror"
