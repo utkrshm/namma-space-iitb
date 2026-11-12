@@ -11,7 +11,7 @@ import torch.nn.functional as F
 
 from spacegen.config import SplatConfig
 from spacegen.contracts import Camera, look_at
-from spacegen.reflectors import classify, mirror_match
+from spacegen.reflectors import mirror_match
 from spacegen.splat.model import SH_C0, GaussianModel, load_ply, render_camera
 
 # The mirror: plane y = 0 facing −y (n · x + d = −y), rectangle x ∈ [−0.8, 0.8],
@@ -58,10 +58,6 @@ def test_mirror_check_tells_a_mirror_from_a_window():
 
     assert mirror_score > 0.5, mirror_score
     assert abs(window_score) < 0.05, window_score
-    assert classify("windowpane", mirror_score) == "mirror"
-    assert classify("mirror", window_score) == "glass"
-    assert classify("windowpane", window_score) == "windowpane"
-    assert classify("mirror", None) == "mirror"
     assert mirror_match(outside[:10], PLANE, room, 1.4) is None
 
 
@@ -81,8 +77,9 @@ def discs(means, colours, size, normal_axis=2) -> dict:
     }
 
 
-def mirror_room():
-    """A textured floor and wall with a perfect mirror in the wall: (model, mirror mask)."""
+def mirror_room(f0_logit=12.0, reflect_logit=12.0):
+    """A textured floor and wall with a mirror in the wall (a perfect one by default:
+    f0 = strength = 1): (model, mirror mask)."""
     from spacegen.splat.reflect import reflectors_from_dict
 
     rng = np.random.default_rng(0)
@@ -106,9 +103,9 @@ def mirror_room():
     tensors = {k: torch.cat((floor[k], wall[k])) for k in floor}
     model = GaussianModel(tensors, 0).cuda()
     model.reflectors = reflectors_from_dict(reflectors(), "cuda")
-    model.reflectors["f0"] = torch.full((1,), 12.0, device="cuda")  # a perfect mirror
+    model.reflectors["f0"] = torch.full((1,), f0_logit, device="cuda")
     mirror_mask = np.concatenate((np.zeros(len(floor_means), bool), in_mirror))
-    logits = torch.where(torch.from_numpy(mirror_mask), 12.0, -12.0)[:, None]
+    logits = torch.where(torch.from_numpy(mirror_mask), reflect_logit, -12.0)[:, None]
     model.params["reflect"] = torch.nn.Parameter(logits.float().cuda())
     return model, mirror_mask
 
@@ -191,7 +188,9 @@ def test_viewer_bake_matches_the_reflection_layer(tmp_path):
     from spacegen.splat.carve import bake_reflections
     from spacegen.splat.model import save_ply
 
-    model, _ = mirror_room()
+    # A partial mirror (f0 = 0.5, strength ≈ 0.88): f0 applied twice would show as a
+    # reflection half as bright; with f0 = strength = 1 that error is invisible.
+    model, _ = mirror_room(f0_logit=0.0, reflect_logit=2.0)
     cameras = front_cameras(6)
     eyes = torch.tensor(np.stack([c.centre for c in cameras]), dtype=torch.float32, device="cuda")
     baked = bake_reflections(model, eyes)
@@ -347,10 +346,13 @@ def _mirror_pixels(camera: Camera, planes: dict) -> torch.Tensor:
     )
 
 
-def test_only_a_confirmed_mirror_is_opaque():
-    from spacegen.reflectors import MIRROR_MATCH, is_opaque
+def test_only_a_confirmed_mirror_starts_as_a_strong_reflector():
+    from spacegen.splat.carve import start_mirror_f0
+    from spacegen.splat.reflect import INITIAL_F0, make_reflectors
 
-    assert is_opaque("mirror", MIRROR_MATCH + 0.1)
-    assert not is_opaque("mirror", MIRROR_MATCH / 2)  # the segmenter's label alone
-    assert not is_opaque("mirror", None)
-    assert not is_opaque("windowpane", 0.0)
+    reflectors = make_reflectors(
+        [PLANE, PLANE], 0.03, "cpu", kinds=["mirror", "mirror"], opaque=[True, False]
+    )
+    start_mirror_f0(reflectors, 0.8)
+    f0 = torch.sigmoid(reflectors["f0"]).tolist()
+    assert f0[0] == pytest.approx(0.8) and f0[1] == pytest.approx(INITIAL_F0)

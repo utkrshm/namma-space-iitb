@@ -88,16 +88,21 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
             solution = drop_flagged_seeds(solution, sfm_points, depth_dir, log)
     reflectors = None
     if config.splat.reflections and not finished:
-        from .reflectors import find_reflectors
+        from .reflectors import find_reflectors, layer_planes
 
-        reflectors = find_reflectors(
-            solution,
-            train,
-            depth_dir,
-            device,
-            log,
-            glass=config.splat.glass_reflectors,
-            floor=config.splat.floor_reflector,
+        # All openings (doorways too) stay in depth/reflectors.json for navigation; the
+        # reflection layer gets the floor, mirrors, glass and undecided planes.
+        reflectors = layer_planes(
+            find_reflectors(
+                solution,
+                train,
+                depth_dir,
+                device,
+                log,
+                glass=config.splat.glass_reflectors,
+                floor=config.splat.floor_reflector,
+                sfm_count=sfm_points,
+            )
         )
     if reflectors is not None:
         # Points seen through a floor or mirror are reflections triangulated as a room

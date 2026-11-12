@@ -636,14 +636,10 @@ def train_splat(
             torch.full((model.count, len(reflectors["planes"])), INITIAL_LOGIT, device=device)
         )
         if config.carve_reflections and initial is None:
-            from .carve import mirror_surface
+            from .carve import mirror_surface, start_mirror_f0
 
-            kinds = model.reflectors["kinds"]
             if "f0" not in reflectors:
-                for index, kind in enumerate(kinds):
-                    if kind == "mirror":
-                        f0 = config.mirror_f0
-                        model.reflectors["f0"][index] = math.log(f0 / (1 - f0))
+                start_mirror_f0(model.reflectors, config.mirror_f0)
             surface = mirror_surface(model.reflectors, model.sh_degree, config.mirror_seeds, device)
             if surface is not None:
                 log(f"reflectors: {surface.count} mirror-surface Gaussians")

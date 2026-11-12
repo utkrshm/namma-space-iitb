@@ -56,6 +56,15 @@ def _quaternion(rotation: np.ndarray) -> np.ndarray:
     return np.array([w, x, y, z])
 
 
+def start_mirror_f0(reflectors: dict, f0: float) -> None:
+    """Set the Fresnel f0 of every confirmed (opaque) mirror to ``f0``, in place. Other
+    planes keep the initial f0: an undecided plane near a doorway would otherwise add a
+    strong mirrored room."""
+    for index, kind in enumerate(reflectors["kinds"]):
+        if kind == "mirror" and bool(reflectors["opaque"][index]):
+            reflectors["f0"][index] = math.log(f0 / (1 - f0))
+
+
 def mirror_surface(
     reflectors: dict, sh_degree: int, per_plane: int, device
 ) -> GaussianModel | None:
@@ -221,16 +230,63 @@ def _in_view(points: torch.Tensor, camera) -> torch.Tensor:
     return front & (x >= 0) & (x < camera.width) & (y >= 0) & (y < camera.height)
 
 
+def _see_through(opacity, params, weight, reflectors, index) -> torch.Tensor:
+    """Opacities [N] with the surface of plane ``index`` made see-through: where the
+    reflection layer adds the reflection with ``weight`` (strength · f0), the surface's
+    stack of overlapping Gaussians must let ``weight`` of the light through. One Gaussian
+    at ``α (1 − weight)`` is not enough when several overlap (their transmittances
+    multiply), so each Gaussian's log transmittance is scaled so that the whole stack's,
+    estimated at the Gaussian's centre from its in-plane neighbours, reaches the target."""
+    from scipy.spatial import cKDTree
+
+    chosen = (weight > 0.01).nonzero()[:, 0]
+    if not len(chosen):
+        return opacity
+    axes = reflectors["axes"][index]
+    flat = (params["means"][chosen] @ axes.T).cpu().numpy().astype(np.float64)  # [M,2]
+    sigma = params["scales"][chosen].exp().topk(2, dim=-1).values.prod(-1).sqrt()
+    sigma = sigma.cpu().numpy().astype(np.float64)
+    alpha = opacity[chosen].clamp(1e-4, 0.999).cpu().numpy().astype(np.float64)
+
+    # Neighbour pairs (i, j) with the falloff of Gaussian j at the centre of i.
+    pairs = cKDTree(flat).query_pairs(3 * sigma.max(), output_type="ndarray")
+    itself = np.repeat(np.arange(len(flat)), 2).reshape(-1, 2)
+    pairs = np.concatenate((pairs, pairs[:, ::-1], itself))
+    i, j = pairs[:, 0], pairs[:, 1]
+    falloff = np.exp(-0.5 * ((flat[i] - flat[j]) ** 2).sum(-1) / sigma[j] ** 2)
+
+    def log_transmittance(alphas):
+        """At each centre: the sum over neighbours j of log(1 − α_j G_j)."""
+        total = np.zeros(len(flat))
+        np.add.at(total, i, np.log1p(-alphas[j] * falloff))
+        return np.minimum(total, -1e-9)
+
+    # Target: the stack's coverage times the share that is not reflection. A few
+    # fixed-point steps, since the falloff makes the stack nonlinear in the opacities.
+    share = weight[chosen].clamp(0, 1).cpu().numpy().astype(np.float64)
+    coverage = -np.expm1(log_transmittance(alpha))
+    target = np.log(np.clip(1 - coverage * (1 - share), 1e-6, 1.0))
+    new = alpha
+    for _ in range(20):
+        scale = np.clip(target / log_transmittance(new), 0.0, 1.0 / 0.999)
+        new = np.clip(-np.expm1(scale * np.log1p(-new)), 0.0, alpha)
+    result = opacity.clone()
+    result[chosen] = torch.from_numpy(new).to(opacity)
+    return result
+
+
 @torch.no_grad()
 def bake_reflections(model: GaussianModel, eyes: torch.Tensor) -> GaussianModel:
     """A copy of ``model`` without the reflection layer, for standard 3DGS viewers.
 
     For every bounded opaque plane (a mirror), the Gaussians in front of it are mirrored
     across it; the copies that one of ``eyes`` (training camera centres) would see
-    through the mirror's rectangle are kept, with base colour times the plane's f0 and no
-    view-dependent colour (mirroring spherical harmonics is not worth it here). The
-    mirror's own surface Gaussians become ``1 − strength · f0`` as opaque, so the copies
-    show through. ``extras["virtual"]`` is 1 for the copies, 0 for everything else.
+    through the mirror's rectangle are kept, with their base colour and no view-dependent
+    colour (mirroring spherical harmonics is not worth it here). The mirror's own surface
+    Gaussians become ``1 − strength · f0`` as opaque, so the copies show through with
+    weight ``strength · f0``, as the layer adds them (f0 is applied once, here; Fresnel's
+    rise at grazing angles is left out). ``extras["virtual"]`` is 1 for the copies, 0 for
+    everything else.
     """
     from .reflect import mirror, mirror_quats, strengths
 
@@ -249,7 +305,7 @@ def bake_reflections(model: GaussianModel, eyes: torch.Tensor) -> GaussianModel:
         if not (reflectors["opaque"][index] and bounded[index]):
             continue
         plane = reflectors["planes"][index]
-        opacity = opacity * (1 - strength[:, index] * f0[index])
+        opacity = _see_through(opacity, base, strength[:, index] * f0[index], reflectors, index)
         front = distance[:, index] > reflectors["tau"]
         means = mirror(base["means"][front], plane)
         single = {
@@ -265,14 +321,13 @@ def bake_reflections(model: GaussianModel, eyes: torch.Tensor) -> GaussianModel:
         if not seen.any():
             continue
         chosen = front.nonzero()[:, 0][seen]
-        colour = (base["sh0"][chosen] * SH_C0 + 0.5) * f0[index]
         parts.append(
             {
                 "means": means[seen],
                 "scales": base["scales"][chosen],
                 "quats": mirror_quats(base["quats"][chosen], plane[:3]),
                 "opacities": base["opacities"][chosen],
-                "sh0": (colour - 0.5) / SH_C0,
+                "sh0": base["sh0"][chosen],
                 "shn": torch.zeros_like(base["shn"][chosen]),
             }
         )
