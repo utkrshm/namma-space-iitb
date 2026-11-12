@@ -35,9 +35,16 @@ Record substantive decisions and their implementation steps here before executio
   guide to stereo were tried and lost: box windows left 1.7–1.9° blank-wall normal
   spread, a stereo-fitted guide raised own-MVS blank-wall disagreement from 1.4% to
   2.3% (vyas, 50 images).
+- **CPU validation** (held-out SfM split 50/50, every 8th image; evidence and scripts
+  in `outputs/spacegen/r2/wp2/`): seams in the normal-prior weight 5–10% → 0, >20°
+  normal spikes 8–12% → 3–5.5%, held-out median error lower in every arm except
+  MVSAnywhere on new_home (1.10% → 1.18%). Own MVS also drops stereo more than 10%
+  from the rescaled guide (domes on new_home blank walls otherwise).
 - **Known weakness:** with own MVS, blank-wall disagreement between frames at p90 is
-  worse than the old prior on m-block (11.7% vs 7.1%); a few frames whose tilted fit
-  extrapolates over blank areas dominate it. To be weighed in the A/B.
+  worse than the old prior on m-block (12.1% vs 7.1%) and new_home (11.8% vs 10.3%);
+  a few frames whose tilted fit extrapolates over blank areas dominate it.
+  MVSAnywhere's blank-wall normal spread on vyas is 1.66° against the old 1.55°.
+  To be weighed in the A/B.
 - **Affected components:** `depth.py`, `depth_fusion.py`, `mvs.py` (gap seeds),
   `splat/train.py` (prior loading and weights only), `splat/init.py`, `splat_stage.py`,
   `config.py`.
