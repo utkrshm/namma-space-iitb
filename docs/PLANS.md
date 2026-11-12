@@ -77,6 +77,19 @@ Record substantive decisions and their implementation steps here before executio
     −3.9 / −2.3 dB (renders wash out and blur; even colour-corrected PSNR falls ~7 dB):
     keep off. Free-space check (transients) −0.04 dB / not run: neutral. Plane prior
     +0.11 / −0.16 dB: neutral for images; judged on geometry (queue 3).
+  - Geometry (12-11; depth error at SfM points / wall bumpiness / holes in stepped
+    views): MVSAnywhere + plane prior is best on both rooms. m-block: 1.66% / 0.48% /
+    6.3% → 1.49% / 0.30% / 4.3%, PSNR +0.03 dB; vyas_room: bumpiness 0.65% → 0.42%,
+    PSNR +0.22 dB (with carving v1). MVSAnywhere alone ripples blank walls (normal
+    maps); the plane prior removes it. Wooden doors still show grain-like ridges.
+  - new_home (12-11): the seed filter crashed on SfM points without views (fixed,
+    `2afa93b`). Carving −0.40 dB; MVSAnywhere + carving −1.44 dB with smeared rooms:
+    a segmenter "mirror" with an ambiguous match (0.13) merged a corridor mirror with
+    two open archways, and as an opaque plane it dropped 21k seed points and carved the
+    next room. Fixed (`52fd25f`): only a confirmed mirror (match ≥ 0.25) is opaque.
+  - Reflector detection is the weak link: 3–5 sampled frames per mirror, plane fits
+    that change with the depth source, archways and windows mixed with mirrors.
+    Carving stays opt-in until detection is reliable.
 
 ## 04-11-26 05:39:03 IST — spacegen: no close-ups in look-arounds or at the ends of the walk
 
