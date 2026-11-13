@@ -148,6 +148,37 @@ def frame_depths(depth_dir, stem: str, fits: dict, scales: dict):
     return stereo, mono
 
 
+def frame_inputs(depth_dir, stem: str, image_path, fits: dict, scales: dict, fused: bool):
+    """World-mode depth evidence of one frame on the depth grid: ``(stereo, mono,
+    textureless)``, or None. ``stereo``: z-depth backed by stereo (0 elsewhere; the
+    strict test), ``mono``: z-depth from monocular depth alone (0 elsewhere),
+    ``textureless``: [0, 1] per pixel (1 = blank), or None.
+
+    With ``fused``, both come from `spacegen.depth_fusion.fused_prior` (stereo-backed:
+    its sliding-window and raw-stereo pixels; the texture gate recovered from its
+    confidence, 0.2 + 0.8 · textureless on monocular pixels); otherwise from
+    `frame_depths` (stereo where measured, the fitted monocular depth elsewhere)."""
+    if fused:
+        from .depth_fusion import GLOBAL_FIT, METRIC_NEAR, STEREO_DETAIL, STEREO_FIT, fused_prior
+
+        image = image_path if image_path is not None and Path(image_path).exists() else None
+        result = fused_prior(depth_dir, stem, image)
+        if result is not None:
+            backed = np.isin(result.source_map, (STEREO_FIT, STEREO_DETAIL))
+            alone = np.isin(result.source_map, (GLOBAL_FIT, METRIC_NEAR))
+            stereo = np.where(backed, result.depth, 0).astype(np.float32)
+            mono = np.where(alone, result.depth, 0).astype(np.float32)
+            textureless = np.clip((result.confidence - 0.2) / 0.8, 0, 1).astype(np.float32)
+            return stereo, mono, np.where(alone, textureless, 0)
+    depths = frame_depths(depth_dir, stem, fits, scales)
+    if depths is None:
+        return None
+    stereo, mono = depths
+    if stereo is not None:
+        mono = np.where(stereo > 0, 0, mono)
+    return stereo, mono, None
+
+
 def pixel_rays(intrinsics: np.ndarray, rows: int, columns: int) -> np.ndarray:
     """Camera rays ``(x, y, 1)`` [rows, columns, 3] of every pixel centre."""
     k = intrinsics
@@ -493,9 +524,21 @@ class WorldSettings:
     manhattan_share: float = 0.5  # anchored wall support near the axes needed for Manhattan
     axis_deg: float = 15.0  # in a Manhattan room, walls within this of an axis take it
     kind_deg: float = 20.0  # hypotheses must face as their label says within this
-    window: int = 10  # a frame's candidate planes: those seen within this many frames
-    stereo_rel: float = 0.02  # a pixel's stereo depth must lie this close to its plane
-    mono_rel: float = 0.04  # ... or its monocular depth, rescaled per frame and plane
+    window: int = 30  # a frame's candidate planes: those seen within this many frames
+    fused: bool = True  # evidence from `spacegen.depth_fusion` (else stereo / mono files)
+    erode: int = 1  # label border (pixels) without a target: segmentation is unsure there
+    fill: int = 4  # pixels without depth take the plane this close to agreeing ones
+    # A pixel's stereo-backed depth must lie this close to its plane (vyas: 3 % → 63 %,
+    # 5 % → 74 % of labelled pixels; relief nearer than 5 % of the distance, about 12 cm
+    # at 2.5 m, is flattened)
+    stereo_rel: float = 0.05
+    mono_rel: float = 0.03  # ... or its monocular depth, rescaled per frame and plane,
+    mono_blank_rel: float = 0.05  # ... this plus this × its textureless weight
+    # A frame's depth is off by a few % as a whole (MVSAnywhere too: median 2.8 %, p90
+    # 9.7 % against the world planes on room_m); agreement is tested after one rescale
+    # per frame ("frame") or per frame and plane ("plane"), at most mono_scale_rel.
+    rescale: str = "frame"
+    prefer_rel: float = 0.03  # agreement a pixel gives up for the best-supported plane
     mono_scale_rel: float = 0.15  # larger per-frame rescaling: the plane is not in view
     # Keep stereo this close to the plane as the target (0: off). Off by default: kept
     # stereo values carry stereo noise into the normal target (new_home_r2: p90 16°
@@ -957,30 +1000,56 @@ def render_target(
     rays,
     world_to_camera,
     settings: WorldSettings,
+    textureless=None,
 ):
     """Plane target of one frame: ``(inverse float32, planar bool, plane int16, refused
-    bool)``. Each wall, floor or ceiling pixel (eroded by 2) takes the candidate plane of
-    its kind that it lies on (inside the plane's extent) and that its own depth agrees
-    with best; ``refused`` marks pixels that some candidate covered but none agreed with
-    (furniture, a door leaf, a deep opening)."""
+    bool)``. Each wall, floor or ceiling pixel (labels eroded by ``erode`` pixels) takes
+    the candidate plane of its kind that it lies on (inside the plane's extent) and that
+    its own depth agrees with best, after the depth is rescaled once per frame
+    (``rescale``; a frame's depth is off by a few % as a whole):
+
+    - stereo-backed depth (``stereo`` > 0) within ``stereo_rel``: real relief (a door
+      frame, furniture in front of a wall) keeps its own depth;
+    - monocular-only depth (``mono`` > 0) within ``mono_rel`` + ``mono_blank_rel`` ×
+      ``textureless``: on a blank wall the plane is the better estimate;
+    - no depth at all: next to (``fill`` pixels) agreeing pixels of the same plane.
+
+    ``refused`` marks pixels that some candidate covered but none agreed with."""
     rows, columns = labels.shape
     rotation, translation = world_to_camera[:3, :3], world_to_camera[:3, 3]
     has_stereo = np.zeros((rows, columns), bool) if stereo is None else stereo > 0
+    blank = np.zeros((rows, columns), np.float32) if textureless is None else textureless
+    mono_limit = settings.mono_rel + settings.mono_blank_rel * blank
+    size = 2 * settings.erode + 1
     eroded = {
-        code: cv2.erode((labels == code).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+        code: cv2.erode((labels == code).astype(np.uint8), np.ones((size, size), np.uint8)).astype(
+            bool
+        )
         for code in range(1, len(PLANAR) + 1)
     }
+    any_planar = eroded[1] | eroded[2] | eroded[3]
+    fill_kernel = np.ones((2 * settings.fill + 1,) * 2, np.uint8)
     camera_to_world = np.linalg.inv(world_to_camera)
     best = np.full((rows, columns), np.inf, np.float32)
     inverse = np.zeros((rows, columns), np.float32)
     plane_id = np.full((rows, columns), -1, np.int16)
     covered = np.zeros((rows, columns), bool)
+    depth = np.where(has_stereo, stereo if stereo is not None else 0, mono)
+    has_depth = depth > 0
+    strict_limit = np.where(has_stereo, settings.stereo_rel, mono_limit)
+
+    # Pass 1: each candidate's target and region, and the depth's scale against it (the
+    # median of plane depth / own depth).
+    rendered = []
     for k in candidates:
         plane = planes[k]
         normal = rotation @ plane.normal
         offset = float(plane.offset - normal @ translation)
         target = plane_inverse_depth(rays, normal, offset).astype(np.float32)
-        region = eroded[plane.kind] & (target > 0)
+        # Any wall, floor or ceiling pixel may take any plane: segmenters call a floor
+        # seen from above "wall" (room_m: 36 frames). Another kind's plane must pass the
+        # strict test.
+        region = any_planar & (target > 0)
         if not region.any():
             continue
         z = np.where(region, 1 / np.maximum(target, 1e-9), 0)
@@ -988,22 +1057,43 @@ def render_target(
         region &= extents[k].contains(world)
         if not region.any():
             continue
-        covered |= region
+        same_kind = eroded[plane.kind]
+        covered |= region & same_kind
+        measured = region & has_depth
+        own = measured & same_kind  # the scale is judged on the plane's own kind
+        ratio = 1 / (target[own] * depth[own]) if own.any() else np.ones(1)
+        rendered.append(
+            (plane, target, region, measured, same_kind, float(np.median(ratio)), own.sum())
+        )
 
+    # The frame's depth scale against the world: one robust value for all planes, so a
+    # surface off by its own amount (furniture called wall) still disagrees.
+    scales = np.array([r[5] for r in rendered if abs(r[5] - 1) < settings.mono_scale_rel])
+    weights = np.array([r[6] for r in rendered if abs(r[5] - 1) < settings.mono_scale_rel], float)
+    frame_scale = _weighted_median(scales, weights + 1e-9) if len(scales) else 1.0
+
+    # Pass 2: agreement after rescaling. Among the planes a pixel agrees with, the better
+    # supported one is preferred (up to ``prefer_rel`` of extra disagreement), so that
+    # all frames pick the same of two nearly coincident planes.
+    support = {id(r[0]): np.log1p(int((r[0].evidence.source != MONO).sum())) for r in rendered}
+    strongest = max(support.values(), default=1.0) or 1.0
+    for plane, target, region, measured, same_kind, plane_scale, own in rendered:
+        penalty = settings.prefer_rel * (1 - support[id(plane)] / strongest)
+        scale = plane_scale if settings.rescale == "plane" else frame_scale
+        if own and abs(plane_scale - 1) >= settings.mono_scale_rel:
+            continue
         error = np.full((rows, columns), np.inf, np.float32)
-        on_stereo = region & has_stereo
-        if on_stereo.any():
-            error[on_stereo] = np.abs(stereo[on_stereo] * target[on_stereo] - 1)
-            error[on_stereo & (error > settings.stereo_rel)] = np.inf
-        on_mono = region & ~has_stereo & (mono > 0)
-        if on_mono.any():
-            ratio = 1 / (target[on_mono] * mono[on_mono])  # plane depth / mono depth
-            scale = float(np.median(ratio))
-            if abs(scale - 1) < settings.mono_scale_rel:
-                mono_error = np.abs(ratio / scale - 1)
-                error[on_mono] = np.where(mono_error < settings.mono_rel, mono_error, np.inf)
-        better = error < best
-        best[better] = error[better]
+        ratio = 1 / (target[measured] * depth[measured])
+        relative = np.abs(ratio / scale - 1)
+        limit = np.where(same_kind[measured], strict_limit[measured], settings.stereo_rel)
+        error[measured] = np.where(relative < limit, relative, np.inf)
+        agreeing = np.isfinite(error)
+        empty = region & same_kind & ~has_depth
+        if empty.any() and agreeing.any():
+            near = cv2.dilate(agreeing.astype(np.uint8), fill_kernel).astype(bool)
+            error[empty & near] = settings.stereo_rel
+        better = error + penalty < best
+        best[better] = error[better] + penalty
         inverse[better] = target[better]
         plane_id[better] = plane.id
 
@@ -1125,10 +1215,12 @@ def world_planes(
 
     hypotheses = []
     for position, index in enumerate(usable):
-        depths = frame_depths(depth_dir, stems[index], fits, scales)
-        if depths is None:
+        inputs = frame_inputs(
+            depth_dir, stems[index], solution.image_paths[index], fits, scales, settings.fused
+        )
+        if inputs is None:
             continue
-        stereo, mono = depths
+        stereo, mono, _ = inputs
         labels = read_labels(labels_dir, stems[index])
         rows, columns = labels.shape
         camera = solution.cameras[index].resized(columns, rows)
@@ -1171,10 +1263,12 @@ def world_targets(
             seen[hypotheses[m].position].add(plane.id)
     for position, index in enumerate(usable):
         stem = solution.image_paths[index].stem
-        depths = frame_depths(depth_dir, stem, fits, scales)
-        if depths is None:
+        inputs = frame_inputs(
+            depth_dir, stem, solution.image_paths[index], fits, scales, settings.fused
+        )
+        if inputs is None:
             continue
-        stereo, mono = depths
+        stereo, mono, textureless = inputs
         labels = read_labels(labels_dir, stem)
         rows, columns = labels.shape
         camera = solution.cameras[index].resized(columns, rows)
@@ -1195,6 +1289,7 @@ def world_targets(
                 rays,
                 camera.world_to_camera,
                 settings,
+                textureless,
             ),
             labels,
         )

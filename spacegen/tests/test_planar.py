@@ -12,9 +12,12 @@ from spacegen.planar import (
     MONO,
     STEREO,
     Evidence,
+    Extent,
     FramePlane,
+    WorldPlane,
     WorldSettings,
     planar_priors,
+    render_target,
     robust_plane,
     world_surfaces,
 )
@@ -306,3 +309,49 @@ def test_monocular_points_only_break_ties():
 
     assert abs(offset + 2.0) < 0.005
     assert normal @ np.array([0, 1.0, 0]) > np.cos(np.radians(0.5))
+
+
+def test_agreement_is_strict_on_stereo_and_textured_depth_and_loose_on_blank_walls():
+    # One wall at z = 2 straight ahead. The frame's depth is 6 % too far as a whole (a
+    # per-frame scale error), and bumps stand out: 8 % on stereo-backed depth and on
+    # textured monocular depth (furniture), 6 % on blank monocular depth (a bent wall).
+    normal, offset = np.array([0, 0, -1.0]), 2.0
+    plane = WorldPlane(
+        1,
+        normal,
+        offset,
+        [0],
+        patch(normal, offset, (0, 0, 2), 4.0, 8000, np.random.default_rng(1)),
+    )
+    plane.id = 0
+    extent = Extent(plane, np.array([0, -1.0, 0]), WorldSettings())
+    rows, columns = ROWS, COLUMNS
+    xs = (np.arange(columns) - K[0, 2]) / K[0, 0]
+    ys = (np.arange(rows) - K[1, 2]) / K[1, 1]
+    rays = np.stack([*np.meshgrid(xs, ys), np.ones((rows, columns))], -1)
+    depth = np.full((rows, columns), 2.0 * 1.06, np.float32)
+    bump = np.zeros((rows, columns), bool)
+    bump[25:35, 10:20] = bump[25:35, 35:45] = bump[25:35, 60:70] = True
+    depth[bump] /= np.where(np.arange(columns) >= 53, 1.06, 1.08)[None].repeat(rows, 0)[bump]
+    stereo = np.where(np.arange(columns) < 27, depth, 0).astype(np.float32)
+    mono = np.where(np.arange(columns) >= 27, depth, 0).astype(np.float32)
+    textureless = np.where(np.arange(columns) >= 53, 1.0, 0.0) * np.ones((rows, 1), np.float32)
+    labels = np.ones((rows, columns), np.uint8)
+
+    _, planar, _, refused = render_target(
+        [plane],
+        [extent],
+        [0],
+        stereo,
+        mono,
+        labels,
+        rays,
+        np.eye(4),
+        WorldSettings(),
+        textureless,
+    )
+
+    assert not planar[27:33, 12:18].any() and refused[27:33, 12:18].all()  # stereo relief
+    assert not planar[27:33, 37:43].any()  # textured monocular relief
+    assert planar[27:33, 62:68].all()  # blank wall (limit 3 % + 5 %): the plane wins
+    assert planar[5:20, 5:75].all()  # the rest of the wall, despite the 6 % scale error

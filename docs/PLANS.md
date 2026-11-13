@@ -192,6 +192,17 @@ Record substantive decisions and their implementation steps here before executio
 - **Completion criteria:** synthetic regression tests per observed failure; on the hand
   labels of vyas_room, new_home, m-block (and coorg), zero wrong opaque planes with both
   depth sources.
+## 14-11-26 19:30:00 IST — spacegen WP3a round 3: plane coverage
+
+- **Status:** implemented (same switch).
+- **Decision:** fused depth as plane evidence; agreement after one depth rescale per
+  frame, 5 % for stereo-backed depth, 3 % + 5 % × textureless for monocular-only depth,
+  depthless pixels filled next to agreeing ones; pixels may take another kind's plane
+  under the strict test; candidate window 30 frames, label erosion 1 pixel.
+- **Rationale:** training A/Bs showed the world planes helped only as far as they
+  covered (52–63 % of wall/floor/ceiling pixels); MVSAnywhere depth is off by 2.8 %
+  (median) per frame against the world planes, so an absolute 3 % test refused most.
+
 ## 13-11-26 10:00:00 IST — spacegen WP3a round 2: one plane per wall face
 
 - **Status:** implemented (same switch, `splat.planar_world`).

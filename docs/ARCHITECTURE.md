@@ -387,9 +387,13 @@ distance anchored, 3 % monocular-only) while their extents along the wall touch;
 weakly supported by stereo/SfM attaches to an overlapping strong one within 12 %. Each
 regularity (Manhattan axis, vertical, level ceiling) is kept only when the robust
 residual grows by less than 10 % + 0.1 % of depth over the free fit. Extents follow the
-evidence (occupancy grid), not its convex hull. The planes are rendered into every
-frame; a pixel takes its plane only where its own depth agrees (stereo within 2 %,
-monocular depth after one rescale per frame and plane within 4 %).
+evidence (occupancy grid), not its convex hull. Hypotheses and the agreement test use
+the fused depth (`depth_fusion.fused_prior`). The planes are rendered into every frame
+and each wall, floor or ceiling pixel takes the plane its depth agrees with best, after
+one depth rescale per frame (a frame's depth is off by a few % as a whole):
+stereo-backed depth within 5 %, monocular-only depth within 3 % + 5 % × its textureless
+weight (blank walls trust the plane), no depth next to agreeing pixels. A pixel may take
+another kind's plane under the 5 % test (segmenters call a floor seen from above "wall").
 
 Outputs (`depth/planar/`): `<stem>.npz` with `inverse` (float32 inverse z-depth, SfM
 units, 0 off planes), `planar` (bool) and `plane` (int16 world plane id, −1 none) — the
