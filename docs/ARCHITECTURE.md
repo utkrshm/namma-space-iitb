@@ -420,11 +420,11 @@ Navigation represents where a visitor can walk and which areas are blocked by wa
 
 ### Navigation map (`spacegen/src/spacegen/navmap.py`)
 
-Command: `uv run python spacegen/scripts/navmap.py RUN [--out DIR]` (CPU, about 2 minutes for 1000 frames). Input: the run's cameras, scene frame, per-frame z-depth (`load_depth`: `depth/mvsa/<stem>.npy`, else the stereo-over-mono depth of `reflectors._frame_depth`; optional `depth/confidence/<stem>.npy`) and the mirror/glass/"doorway" planes of `depth/reflectors.json`. Rays from every frame mark voxels (5 cm) seen-free or hit; obstacles are voxels 0.10–1.80 m above the floor; the filmed camera path is always free; unknown is blocked; obstacles are inflated by 0.25 m.
+Command: `uv run python spacegen/scripts/navmap.py RUN [--out DIR]` (CPU, about 2 minutes for 1000 frames). Input: the run's cameras, scene frame (the run's `scene_frame.json` if it is of the current floor rule, else estimated again in memory, never written into the run), per-frame z-depth (`load_depth`: `depth/mvsa/<stem>.npy`, else the stereo-over-mono depth of `reflectors._frame_depth`; optional `depth/confidence/<stem>.npy`) and the mirror/glass/"doorway" planes of `depth/reflectors.json`. Rays from every frame mark voxels (5 cm) seen-free or hit; obstacles are voxels 0.10–1.80 m above the floor; the filmed camera path is always free; unknown is blocked; obstacles are inflated by 0.25 m.
 
 Output `<out>/nav/` (all in the floor frame: x, y metres, z up, floor z = 0; `metres_per_unit` converts world units; `grid.json` holds the world↔floor transform):
 
-- `grid.json`: `origin_xy` (lower-left corner of cell [0, 0]), `cell_m` (0.05), `shape_yx` = [rows, cols], layout, legend, parameters, statistics, components, `camera_path_xy_m`.
+- `grid.json`: `origin_xy` (lower-left corner of cell [0, 0]), `cell_m` (0.05), `shape_yx` = [rows, cols], layout, legend, parameters, statistics, components, `camera_path_xy_m` and `camera_path_breaks` (index i: camera i → i+1 is a jump, no ground is marked walked between them; a step over 8× the median step, at least 0.3 m, at most 1 m, is a jump).
 - `grid.npz`: uint8 layers `floor_seen`, `obstacle`, `unknown`, `camera_path`, `walkable`, `other_walkable`, `clearance` (cells), each `[iy, ix]`, row-major, **y up** (row 0 = smallest y); cell centre = `origin_xy + (ix + 0.5, iy + 0.5) * cell_m`.
 - `grid_codes.png`: one byte per cell for browsers (0 unknown, 1 floor not walkable, 2 walkable, 3 obstacle, 4 other component, 5 camera path); **image row r = array row (rows − 1 − r)**. `grid.png`: north-up picture. `routes_demo.json`: sample routes.
 

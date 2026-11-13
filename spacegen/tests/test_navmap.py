@@ -1,6 +1,7 @@
 """Navigation map on synthetic but physical scenes: depth is ray-cast from boxes."""
 
 import itertools
+import json
 
 import numpy as np
 import pytest
@@ -9,8 +10,10 @@ from spacegen.contracts import Camera, look_at
 from spacegen.navmap import (
     NavConfig,
     build_navgrid,
+    current_frame,
     load_depth,
     load_navgrid,
+    path_joins,
     route,
     route_is_free,
     save_navgrid,
@@ -232,7 +235,8 @@ def test_camera_path_through_narrow_gap_stays_free():
     assert ((crossing[:, 1] > 2.0) & (crossing[:, 1] < 2.5)).all()
 
 
-def test_mirror_plane_makes_the_wall_solid():
+@pytest.mark.parametrize("kind", ["mirror", "glass"])
+def test_mirror_plane_makes_the_wall_solid(kind):
     # The mirror wall at x = 4 shows a reflected room: depth is rendered through it.
     solids = [FLOOR, CEILING, box(-0.2, 0, -0.2, 5.2), box(0, 8, -0.2, 0), box(0, 8, 5, 5.2)]
     solids.append(box(8, 8.2, -0.2, 5.2))
@@ -240,7 +244,7 @@ def test_mirror_plane_makes_the_wall_solid():
     cameras, depths = walk(path, solids)
     plane = {
         "plane": [-1.0, 0.0, 0.0, 4.0],  # x = 4, normal towards the cameras
-        "kind": "mirror",
+        "kind": kind,
         "axes": [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         "bounds": [-1.0, 6.0, -0.5, 3.0],
     }
@@ -308,3 +312,54 @@ def test_turn_steps_and_snap(box_room):
     grid, _ = box_room
     assert snap(grid, (4.0, 2.5)) is None
     assert snap(grid, (2.0, 2.5)) is not None
+
+
+def test_a_jump_in_the_camera_path_is_not_walked_ground():
+    solids = [FLOOR, CEILING, *room_walls(0, 6, 0, 5)]
+    # 5 cm steps along y = 2.5, then a 2 m jump (lost tracking), then 5 cm steps again.
+    first = [(1.0 + 0.05 * i, 2.5) for i in range(11)]
+    second = [(3.5 + 0.05 * i, 2.5) for i in range(11)]
+    cameras, depths = walk(first + second, solids, headings=1)
+    grid = build(cameras, depths)
+    assert grid.path_breaks == [10]
+    iy, ix = grid.cell_of((2.75, 2.5))
+    assert grid.layers["camera_path"][iy, ix] == 0  # nobody was filmed there
+    assert grid.layers["camera_path"][grid.cell_of((1.2, 2.5))] == 1
+    joins = path_joins(np.array([[0, 0], [0.05, 0], [0.1, 0], [2.1, 0], [2.15, 0]]), NavConfig())
+    assert joins.tolist() == [True, True, False, True]
+
+
+def test_stale_scene_frame_is_estimated_again_without_writing(tmp_path):
+    from spacegen.sfm import Solution
+
+    rng = np.random.default_rng(1)
+    cameras, _ = walk([(1.0, 1.0), (3.0, 2.0), (2.0, 4.0), (4.5, 3.0)], [FLOOR], headings=4)
+    floor = np.column_stack(
+        (rng.uniform(0, 6, 3000), rng.uniform(0, 5, 3000), rng.normal(0, 0.004, 3000))
+    )
+    solution = Solution(cameras, [], floor, np.zeros((3000, 3)), [np.arange(4)] * 3000, [])
+    old = SceneFrame(np.eye(3), np.zeros(3), 99.0, True, [], len(cameras))  # version 1
+    (tmp_path / "scene_frame.json").write_text(json.dumps(old.to_dict()))
+    before = (tmp_path / "scene_frame.json").read_text()
+    frame = current_frame(tmp_path, solution)
+    assert frame.version >= 2 and frame.camera_height == pytest.approx(1.4, abs=0.1)
+    assert (tmp_path / "scene_frame.json").read_text() == before
+
+
+def test_load_depth_uses_the_fused_prior_with_confidence(tmp_path):
+    folder = tmp_path / "depth"
+    folder.mkdir()
+    rows, cols = 24, 32
+    # A tilted plane: inverse depth 0.5 + 0.01 x, fitted with the identity (a = 1, b = 0).
+    inverse = (0.5 + 0.01 * np.arange(cols))[None, :].repeat(rows, 0).astype(np.float32)
+    np.save(folder / "00001.npy", inverse)
+    (folder / "alignment.json").write_text(
+        json.dumps({"00001": {"a": 1.0, "b": 0.0, "points": 100, "error": 0.01}})
+    )
+    loaded = load_depth(folder, "00001")
+    assert loaded is not None
+    depth, confidence = loaded
+    assert depth.shape == (rows, cols) and confidence is not None
+    assert depth == pytest.approx(1 / inverse, rel=0.05)
+    assert ((confidence >= 0) & (confidence <= 1)).all()
+    assert load_depth(folder, "00009") is None

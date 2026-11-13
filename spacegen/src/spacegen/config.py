@@ -368,6 +368,11 @@ class NavmapConfig:
     obstacle_low: float = 0.10
     obstacle_high: float = 1.80
     path_radius: float = 0.20
+    # Consecutive camera positions are joined (the ground between was walked) only when
+    # closer than path_join_factor × their median spacing (at least 0.3 m, at most
+    # path_join_max m); a larger step is a jump (lost tracking, cut in the video).
+    path_join_factor: float = 8.0
+    path_join_max: float = 1.0
     ray_rows: int = 56
     ray_cols: int = 100
     min_confidence: float = 0.3
