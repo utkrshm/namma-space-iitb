@@ -14,6 +14,28 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 13-11-26 18:58:00 IST — Viewer kit: POIs, search and routes as a drop-in module for the web viewer
+
+- **Status:** adopted on `r2/viewer-kit` (from `r2/integ`).
+- **Decision:** deliver the navigation, POI and search features to the team's web viewer as a kit, not as edits
+  to the viewer: `spacegen/viewer_kit/navkit.js` (+ `.d.ts`, no dependencies), optional `navkit-three.js`
+  (takes the viewer's `THREE`), `scripts/export_viewer_bundle.py` (`nav_bundle.json` with grid, POIs, rooms,
+  search index, transforms) and a README that names the file and function to change in the viewer.
+- **Rationale and trade-offs:** others are working on the viewer; a copy-in module with types and a documented
+  bundle can be adopted in an hour and tested here (Node, no npm). The planner and search are reused from
+  `nav_demo.html`; making them equal to the Python versions on real grids needed three fixes (A* priority
+  summed in the Python order, float32 clearance penalty, numpy-style `sqrt` and round-half-even in step
+  text). Viewer space is not assumed: the kit takes `viewer_from_world` from the viewer's `meta.json`, since the
+  viewer spins the plan about up using the splat. The viewer's scenes are not on this machine, so the chain
+  is proven against the viewer's own builder code on `room_m_block_v4`, not against its assets.
+- **Affected components:** new `spacegen/viewer_kit/`, `src/spacegen/viewer_export.py`, two scripts, one test
+  file and its Node drivers, `spacegen/docs/ARCHITECTURE.md`. No change to `navmap`, `pois`, `nav_demo.html`.
+- **Implementation steps:** module (search, pick, planner, frames, walk, collision) -> exporter -> tests against
+  Python -> mapping check -> three.js helpers -> README -> demo page.
+- **Completion criteria:** tests pass on the synthetic scene and the three real bundles; bundles for
+  `new_home_r2`, `vyas_room_r2`, `room_m_block_v4` exported; README lists open questions. Not done: a run in the
+  real viewer in a browser (open questions 1 to 8 in the README).
+
 ## 13-11-26 08:45:52 IST — WP3b: a surface model for 3DGS training (`splat/surface.py`)
 
 - **Status:** adopted on `r2/surface` as switches, all off by default; the recommended

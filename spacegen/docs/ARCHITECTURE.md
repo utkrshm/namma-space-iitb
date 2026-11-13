@@ -109,6 +109,32 @@ coordinates are given next to it for the splat viewer.
   repeated in `nav_demo.html`; a test runs both on the same queries under Node.
 - **Ids** are the class plus the centre on a 0.5 m grid, so manual edits survive re-runs.
 
+## Viewer kit (`spacegen/viewer_kit/`, `viewer_export.py`)
+
+CPU; takes the outputs of `navmap` and `pois` and gives the web viewer search, picking, routes and
+walking without touching it. Guide and API: `spacegen/viewer_kit/README.md`.
+
+- **Export:** `scripts/export_viewer_bundle.py RUN --nav DIR --pois DIR --out DIR` →
+  `nav_bundle.json` (`spacegen.nav_bundle`, `version` 1) + `thumbs/`. Contents: the grid (clearance layer,
+  run-length coded; walkable = clearance > 0), POIs with box footprint, standing point and camera view, rooms,
+  search index, `transforms` (`world_to_floor` from `grid.json`, `viewer_from_world` 4x4 or null,
+  `metres_per_unit`). All floor values are metres in the floor frame; the module converts to world units and
+  to the viewer's space (y up, camera-height units): `viewer = viewer_from_world * world`.
+- **Viewer space:** the matrix is the viewer's own (`meta.json`, from `web-viewer/tools/build_scene.py`: scene
+  frame spun about up so the plan's long axis is x, axes swapped, divided by the camera height).
+  `viewer_export.viewer_from_world_builder` repeats it from `scene_frame.json` + the splat when only a splat
+  is at hand; `scripts/check_viewer_mapping.py` checks the chain on a capture (matrix identical to the viewer's
+  code, cameras on the grid's path, density of Gaussians against the obstacle layer).
+- **Module:** `navkit.js` (+ `.d.ts`, dependency-free ES module): search, pick, planner and turn steps (the
+  algorithms of `pois_search` / `navmap`, equal to them on real grids), `clampMove` (slides along obstacles,
+  never enters a blocked cell), guided walk (`walk(route).at(t)`: eased start/stop, rounded corners kept on
+  walkable cells, rate-limited heading), coordinate conversions, `flyTo`. `navkit-three.js` builds route
+  ribbons, POI markers, room outlines and a beacon from the viewer's own `THREE`.
+- **Tests:** `tests/test_viewer_kit.py` runs the module under Node on a synthetic scene and on the real
+  bundles against the Python implementations (routes, steps, search ranks, picks), checks collision and walks
+  on the Python grid, the three.js helpers against a real three.js build, `.d.ts` against the exports and
+  `tsc --strict` on a usage file.
+
 ## Held-out split
 
 Every 8th chosen frame (`frames.json` `position % 8 == 0`) is held out and never trained
