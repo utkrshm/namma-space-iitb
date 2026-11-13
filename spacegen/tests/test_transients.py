@@ -91,7 +91,7 @@ def test_flagged_pixels_have_no_depth_target_and_no_photometric_gradient(tmp_pat
     np.save(tmp_path / "transient" / "00000.npy", mask)
     masks = TransientMasks(tmp_path, images)
 
-    _, metric, _, _ = Priors(tmp_path, images, masks=masks).get(0, "cpu")
+    metric = Priors(tmp_path, images, masks=masks).get(0, "cpu").metric
     assert torch.all(metric[:, 6:] == 0) and torch.all(metric[:, :6] == 0.5)
 
     # Targets below the clipping level (0.98), where a brighter render would cost nothing.

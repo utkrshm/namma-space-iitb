@@ -14,6 +14,86 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 12-11-26 18:37:32 IST — WP2: one fused depth prior per image (`depth_fusion.py`)
+
+- **Status:** adopted on `r2/depth-fusion`; default on (`splat.depth_fusion=true`,
+  `splat.stereo_source="auto"`), old prior one switch away (`splat.depth_fusion=false`).
+  Merge only after the training A/B.
+- **Decision:**
+  - `depth.align_depth_maps` adds a tilted fit (`a·mono + b + c·u + d·v`, robust as
+    before) with held-out errors, and rejects fits that put > 0.5% of pixels at
+    inverse depth ≤ 0. `alignment.json` keeps `a`, `b` unchanged (old files load and are
+    upgraded in place by the splat stage, nothing else changes).
+  - `depth_fusion.fused_prior` is the one entry point for depth targets: guide = SfM
+    fit; stereo (MVSAnywhere `depth/mvsa` or own MVS) dropped at depth edges; guided
+    filter with Gaussian windows (σ 15 grid px, regularization 1e-3) fits the guide to
+    stereo; raw stereo only on textured pixels; metric near depth as a weak target
+    (feathered, no swap); confidence for the loss weights; normals from the smooth map.
+  - Training (`Priors`, `prior_weights`) and seeds (`splat/init.py`) consume it; the
+    normal prior stays on over stereo pixels.
+- **Rationale:** the 12-11 depth audit (findings 2–5). Box windows and fitting the
+  guide to stereo were tried and lost: box windows left 1.7–1.9° blank-wall normal
+  spread, a stereo-fitted guide raised own-MVS blank-wall disagreement from 1.4% to
+  2.3% (vyas, 50 images).
+- **CPU validation** (held-out SfM split 50/50, every 8th image; evidence and scripts
+  in `outputs/spacegen/r2/wp2/`): seams in the normal-prior weight 5–10% → 0, >20°
+  normal spikes 8–12% → 3–5.5%, held-out median error lower in every arm except
+  MVSAnywhere on new_home (1.10% → 1.18%). Own MVS also drops stereo more than 10%
+  from the rescaled guide (domes on new_home blank walls otherwise).
+- **Known weakness:** with own MVS, blank-wall disagreement between frames at p90 is
+  worse than the old prior on m-block (12.1% vs 7.1%) and new_home (11.8% vs 10.3%);
+  a few frames whose tilted fit extrapolates over blank areas dominate it.
+  MVSAnywhere's blank-wall normal spread on vyas is 1.66° against the old 1.55°.
+  To be weighed in the A/B.
+- **Affected components:** `depth.py`, `depth_fusion.py`, `mvs.py` (gap seeds),
+  `splat/train.py` (prior loading and weights only), `splat/init.py`, `splat_stage.py`,
+  `config.py`.
+## 12-11-26 12:14:48 IST — spacegen WP4: openings decided from geometry (mirror / glass / doorway / unknown)
+
+- **Status:** adopted (branch `r2/openings`); steps 1 and 2 done; step 3 (openings from SfM rays on wall planes, B2 of the audit) not started.
+- **Decision:** the segmenter only proposes openings; `reflectors.decide` labels each one
+  `mirror`, `glass`, `doorway` or `unknown` from the capture's own geometry, may abstain,
+  and only a confirmed mirror is opaque. Step 1 (removes every wrong opaque decision seen):
+  - mirror check (`mirror_symmetry`): the control moves the reflection ±0.25 camera heights
+    along the plane normal (keeps floor, ceiling and side walls, as a doorway does);
+    score (raw − control) / (1 − control); only points ≥ 0.3 camera heights behind the
+    plane; the front cloud is SfM points, never depth seeds (the window matched its own
+    surface at 0.48);
+  - doorway veto first: consecutive cameras crossing the plane inside the opening, or
+    ≥ 5 and ≥ 10% of the SfM points behind it also observed from the far side;
+  - glass only with no mirror image *and* a sill (lower edge < 0.8 camera heights below
+    the median camera), otherwise `unknown`;
+  - Fresnel f0 0.8 only for confirmed mirrors (`carve.start_mirror_f0`); the viewer bake
+    applies f0 once and makes the surface's stack of overlapping Gaussians let
+    strength · f0 through (one Gaussian at α(1 − s·f0) left ~0.3 instead of 0.5 at f0 0.5);
+  - deterministic majority label; the 4-plane cap moves to `layer_planes` (after the
+    decision; every confirmed mirror kept; doorways never in the reflection layer, but in
+    `reflectors.json` for navigation). `VERSION` 4; `read_reflectors` reads older files.
+- **Step 2 (done):** ring planes from one depth source, facing the camera, no region
+  touching the image border; merge per wall, split where ≥ 0.2 camera heights of wall lie
+  between regions; every training frame segmented; C1 searches the plane (yaw ±12°,
+  offset ±0.3) and a mirror needs ≥ 0.25 at the match distance and at twice it, ≥ 200
+  points behind, and the segmenter's `mirror` label or ≥ 0.15 at its fitted plane (the
+  search alone found floor-to-ceiling glass doors at 0.57–0.73). Not used: C3 (the
+  segmenter labels the photographer seen in a mirror as `mirror`).
+- **Results (12-11, `outputs/spacegen/r2/wp4/`, hand labels `labels_<run>.json`,
+  `detection_table.txt`):** zero wrong opaque planes on vyas_room, new_home, m-block and
+  coorg, with own MVS and MVSAnywhere depth, at the estimated and the corrected camera
+  height (the old check made ≥ 5: vyas window, m-block transom and window, new_home
+  smoked-glass cabinet). Mirrors confirmed: own MVS 4 of 5 hand-labelled (vyas 2/2,
+  m-block 1/1, new_home 1/2); MVSAnywhere 0 of 5 at the estimated height, 1 (vyas
+  dressing mirror) at the corrected one: its depth through mirrors gives few points
+  behind. One doorway (new_home archways, walk-through) found; the archways are mostly not
+  proposed by the segmenter. The bed-top floor changes vyas decisions (corrected height:
+  a fragment of the wardrobe mirror becomes `glass`, the MVSAnywhere dressing mirror is
+  confirmed).
+- **Rationale:** an opaque plane drops seeds and carves Gaussians behind it; a wrong one
+  deletes real rooms (new_home −1.4 dB). Abstaining costs only a missed mirror.
+- **Affected components:** `reflectors.py`, `splat_stage.py` (SfM count, `layer_planes`),
+  `splat/carve.py`, the reflection hook in `splat/train.py`, tests.
+- **Completion criteria:** synthetic regression tests per observed failure; on the hand
+  labels of vyas_room, new_home, m-block (and coorg), zero wrong opaque planes with both
+  depth sources.
 ## 12-11-26 13:30:00 IST — spacegen WP3a: world-space wall, floor and ceiling planes
 
 - **Status:** implemented behind `splat.planar_world` (default true, used only with

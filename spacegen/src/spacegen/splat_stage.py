@@ -14,6 +14,7 @@ import numpy as np
 from .config import PipelineConfig
 from .sfm import Solution
 from .splat import train_splat
+from .splat.train import fusion_settings
 
 
 def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_dir, device, log):
@@ -42,6 +43,17 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
             model_name=config.depth.metric_model,
         )
         align_metric_depth(solution, depth_dir)
+    fusion = fusion_settings(config.splat)
+    if fusion and depth_dir is not None and not finished:
+        # The fused prior uses the tilted monocular fits; a run made before them gets them
+        # added to its alignment.json (its plain fits stay as they are).
+        from .depth import align_depth_maps
+
+        align_depth_maps(solution, depth_dir)
+        stereo = Path(depth_dir) / "mvsa"
+        if fusion.stereo == "mvsanywhere" and not stereo.is_dir():
+            log(f"depth fusion: {stereo} is missing; images use monocular depth only")
+        log(f"depth fusion on, stereo source {fusion.stereo}")
     if config.splat.planar_prior and depth_dir is not None and not finished:
         from .planar import WorldSettings, planar_priors
 
@@ -87,6 +99,7 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
             mvs_count=config.splat.mvs_seed_points,
             gap_count=config.splat.gap_seed_points,
             device=device,
+            fusion=fusion,
         )
         if transients:
             from .transients import drop_flagged_seeds
@@ -94,16 +107,21 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
             solution = drop_flagged_seeds(solution, sfm_points, depth_dir, log)
     reflectors = None
     if config.splat.reflections and not finished:
-        from .reflectors import find_reflectors
+        from .reflectors import find_reflectors, layer_planes
 
-        reflectors = find_reflectors(
-            solution,
-            train,
-            depth_dir,
-            device,
-            log,
-            glass=config.splat.glass_reflectors,
-            floor=config.splat.floor_reflector,
+        # All openings (doorways too) stay in depth/reflectors.json for navigation; the
+        # reflection layer gets the floor, mirrors, glass and undecided planes.
+        reflectors = layer_planes(
+            find_reflectors(
+                solution,
+                train,
+                depth_dir,
+                device,
+                log,
+                glass=config.splat.glass_reflectors,
+                floor=config.splat.floor_reflector,
+                sfm_count=sfm_points,
+            )
         )
     if reflectors is not None:
         # Points seen through a floor or mirror are reflections triangulated as a room
