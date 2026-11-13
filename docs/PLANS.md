@@ -289,6 +289,35 @@ Record substantive decisions and their implementation steps here before executio
   0.5° of the hand refit; tests for bed, glossy floor, sparse floor, two levels, pitched
   phone; A/B on the same cameras and held-out views before merging.
 
+## 14-11-26 00:40:00 IST — Round 2 production runs on branch `vyas-round-2-test`
+- Status: adopted
+- Decision:
+  - The team's answers (14 Nov): MVSAnywhere's non-commercial licence is acceptable; all four
+    captures are shown (coorg, new_home, vyas_room, room_m_block); a teammate deploys the web
+    app on their Cloudflare account. This branch's job is the best splat and the best
+    navigation output (walkable map, routes, POIs, viewer bundle) for every capture.
+  - Work continues on the new branch `vyas-round-2-test` (from `feat/r2-glass-mirrors`, with
+    `r2/stages` merged: `navmap → pois → viewer_bundle` stages, `--preset round2`,
+    `depth.stereo`).
+  - Production runs go to `outputs/spacegen/round2/<capture>/`: the frames and cameras of the
+    earlier runs (symlinks), then the whole pipeline from the depth stage with
+    `--preset round2 --set depth.stereo="mvsanywhere"` at full length (30k steps), from a
+    frozen checkout (`/home/utkarsh/r2-wt/prod`) so later edits cannot change a running job.
+    Order: room_m_block first as the end-to-end test of the new `run()`, then vyas_room,
+    new_home (after its `p3_fd` comparison is read) and coorg.
+  - Pipeline fix found while preparing them: MVSAnywhere ran before re-slicing, so re-sliced
+    frames had no stereo depth; it is now refreshed after the reslice stage. Its export also
+    estimated the floor without the dense depth evidence when the run had no scene frame yet.
+  - In parallel: (a) coorg through floor, navigation map, rooms and POIs for the first time,
+    with general fixes for big multi-room captures (`r2/coorg`); (b) diagnosis of the doubled
+    walls on vyas_room, separating camera drift, depth priors, plane assignment, the mirror
+    and training (`r2/walls`); (c) viewer integration continues in the clone (`r2/nav-poi`).
+- Rationale and trade-offs: frames and cameras are reused because the A/B results were
+  measured on them and SfM of the large captures takes hours; depth and everything after it
+  is recomputed with the current code so the result is what the documented command gives.
+  Held-out frames stay held out (1 in 8) so every shown model has honest metrics.
+- Affected components: `spacegen.pipeline`, `scripts/mvsanywhere_export.py`, outputs only.
+
 ## 13-11-26 23:45:00 IST — spacegen Round 2: geometry configuration chosen; Round 2 critical path
 
 - **Status:** adopted as preset `round2` (defaults flip after the new_home run).
