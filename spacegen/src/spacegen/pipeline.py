@@ -147,6 +147,16 @@ def run(
                 "reslice", lambda: reslice(output, solution, depth_dir, config, device, log)
             )
         solution = with_extra_frames(solution, output)
+        if active("reslice") and depth_dir is not None:
+            # Re-sliced frames need stereo depth too. MVSAnywhere's job lists every frame,
+            # so it is redone when frames were added and reused when none were.
+            from .stereo import choose_source, run_mvsanywhere
+
+            if choose_source(config.depth, config.mvs.enabled, lambda _: None) == "mvsanywhere":
+                report["stereo"] = {
+                    "source": "mvsanywhere",
+                    **timed("stereo_resliced", lambda: run_mvsanywhere(output, config.depth, log)),
+                }
     if last < 4:
         return report
 

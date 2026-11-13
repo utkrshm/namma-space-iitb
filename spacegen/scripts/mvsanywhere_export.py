@@ -26,8 +26,10 @@ from pathlib import Path
 import numpy as np
 
 from spacegen.config import MvsConfig
+from spacegen.floor import dense_points
 from spacegen.mvs import choose_sources
 from spacegen.reslice import run_solution
+from spacegen.scale import metric_depth_vote
 from spacegen.scene_frame import FRAME_VERSION, SceneFrame, estimate_frame
 
 
@@ -45,8 +47,16 @@ def main() -> None:
         # No frame before the splat stage, or one from the old floor rule (the bed top
         # was taken for the floor: scale 0.62× too small). Not written back: the run's
         # file indexes the splat stage's camera list.
+        # Same evidence as `spacegen.scene_frame.run_frame` (mono depth exists by now):
+        # without the dense points the floor rule can still take a bed top for the floor.
         tracks = np.array([len(views) for views in solution.point_views])
-        frame = estimate_frame(solution.cameras, solution.points, tracks=tracks)
+        frame = estimate_frame(
+            solution.cameras,
+            solution.points,
+            tracks=tracks,
+            dense=dense_points(run, solution),
+            votes=[metric_depth_vote(run / "depth" / "metric" / "scale.json")],
+        )
     rotation = frame.rotation  # world → aligned (z up)
     origin = frame.origin
     metres_per_unit = frame.metres_per_unit
