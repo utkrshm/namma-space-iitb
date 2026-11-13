@@ -497,7 +497,10 @@ class WorldSettings:
     stereo_rel: float = 0.02  # a pixel's stereo depth must lie this close to its plane
     mono_rel: float = 0.04  # ... or its monocular depth, rescaled per frame and plane
     mono_scale_rel: float = 0.15  # larger per-frame rescaling: the plane is not in view
-    keep_stereo: float = 0.005  # keep stereo this close to the plane as the target
+    # Keep stereo this close to the plane as the target (0: off). Off by default: kept
+    # stereo values carry stereo noise into the normal target (new_home_r2: p90 16°
+    # against 0.02° without; cross-frame p90 0.45 % against 0.27 %).
+    keep_stereo: float = 0.0
 
 
 def hypothesis_up(hypotheses: list[FramePlane], fallback: np.ndarray) -> np.ndarray:

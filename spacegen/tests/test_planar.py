@@ -121,7 +121,14 @@ def test_world_planes_recover_the_room_and_render_one_consistent_target(tmp_path
     output = tmp_path / "planar"
 
     summary = planar_priors(
-        solution, train, depth_dir, "cpu", log=lambda _: None, output=output, labels_dir=labels_dir
+        solution,
+        train,
+        depth_dir,
+        "cpu",
+        log=lambda _: None,
+        settings=WorldSettings(keep_stereo=0.005),
+        output=output,
+        labels_dir=labels_dir,
     )
     document = json.loads((output / "planes.json").read_text())
 

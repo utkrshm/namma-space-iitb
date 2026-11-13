@@ -174,9 +174,10 @@ class SplatConfig:
     # With the planar prior: one plane per wall, floor and ceiling in world space, fitted
     # to all frames and rendered into each (world mode); false keeps the earlier planes
     # fitted per frame. Stereo depth within ``planar_keep_stereo`` (relative) of its world
-    # plane stays the target there; 0 gives every plane pixel the plane.
+    # plane stays the target there; 0 (default) gives every plane pixel the plane: kept
+    # stereo put its noise into the normal target (new_home_r2: p90 16° against 0.02°).
     planar_world: bool = True
-    planar_keep_stereo: float = 0.005
+    planar_keep_stereo: float = 0.0
     # Depth fusion (`spacegen.depth_fusion`): the depth and normal priors and the stereo
     # seed points come from one fused map per image (monocular shape fitted to stereo in
     # a sliding window, raw stereo only on textured pixels, stereo dropped at depth
