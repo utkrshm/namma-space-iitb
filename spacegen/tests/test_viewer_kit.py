@@ -614,3 +614,34 @@ def test_real_capture_floor_to_viewer_chain(real_cache, tmp_path):
     finally:
         sys.path.remove(str(WEB_VIEWER))
     assert np.abs(theirs - matrix).max() < 1e-9
+
+
+THREE_CANDIDATES = [
+    Path("/home/utkarsh/.hermes/hermes-agent/node_modules/three/build/three.module.js"),
+]
+
+
+@needs_node
+def test_three_helpers_build_objects_and_markers_react(real_cache):
+    """navkit-three.js against a real three.js build (any version with this API; no WebGL)."""
+    three = next((p for p in THREE_CANDIDATES if p.exists()), None)
+    if three is None:
+        pytest.skip("no three.js build found on this machine")
+    _, _, _, path, _ = real_cache("new_home_r2")
+    smoke = Path(__file__).parent / "viewer_kit_three_smoke.mjs"
+    done = subprocess.run(
+        [NODE, str(smoke), str(path), str(three)], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    route_info = out["route"]
+    assert route_info["vertices"] == 2 * route_info["points"]
+    assert route_info["midError"] < 1e-5  # the ribbon runs along the route
+    assert route_info["minY"] == pytest.approx(0.01, abs=1e-6) and route_info["maxY"] < 0.02
+    assert route_info["hiddenChildren"] == 0 and route_info["rebuilt"] == 1
+    assert out["rooms"]["children"] == out["rooms"]["expected"]
+    assert out["beacon"]["visible"] and out["beacon"]["hidden"]
+    markers = out["markers"]
+    assert markers["count"] > 10 and markers["visible"] >= 1
+    assert markers["events"]["click"] == [markers["target"]]  # the dragged release is no click
+    assert markers["events"]["hover"][:1] == [markers["target"]]
