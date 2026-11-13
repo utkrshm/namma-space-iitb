@@ -260,6 +260,42 @@ Record substantive decisions and their implementation steps here before executio
   0.5° of the hand refit; tests for bed, glossy floor, sparse floor, two levels, pitched
   phone; A/B on the same cameras and held-out views before merging.
 
+## 13-11-26 23:45:00 IST — spacegen Round 2: geometry configuration chosen; Round 2 critical path
+
+- **Status:** adopted as preset `round2` (defaults flip after the new_home run).
+- **Decision:** fused MVSAnywhere depth prior + round-3 world planes + flat Gaussians +
+  depth–normal consistency (`splat.depth_fusion=true splat.stereo_source=mvsanywhere
+  splat.planar_prior=true splat.flatten_weight=0.1 splat.depth_normal_weight=0.05`). The
+  depth-spread term is left out: it lowers depth error further but costs PSNR and holes.
+- **Evidence (10k steps, same held-out views, scoreboard v2 with world-level flatness;
+  `r2/ab3`, `r2/ab4`; world rms = RMS distance of wall/floor/ceiling points from one
+  plane per physical surface over all held-out views, % of camera height):**
+
+  | capture | arm | PSNR | depth err | world rms | wall normals | cross-view p90 |
+  |---|---|---|---|---|---|---|
+  | m-block | old default (repeat) | 21.73 | 1.65% | 1.79 | 8.9° | 0.6% |
+  | m-block | fused MVSAnywhere | 21.85 | 1.42% | 1.12 | 9.8° | 0.5% |
+  | m-block | + planes r3 | 21.83 | 1.44% | 0.85 | 7.6° | 0.5% |
+  | m-block | + planes r3 + flatten + depth–normal | 21.75 | 1.31% | **0.65** | 6.3° | 0.4% |
+  | m-block | + spread 0.1 | 21.64 | 1.20% | 0.87 | 6.1° | 0.3% |
+  | vyas_room | old default (repeat) | 22.98 | 1.28% | 2.36 | 9.1° | 0.9% |
+  | vyas_room | fused MVSAnywhere | 23.27 | 1.15% | 2.36 | 8.9° | 0.9% |
+  | vyas_room | + planes r3 | 23.07 | 1.13% | 2.13 | 8.0° | 0.8% |
+  | vyas_room | + planes r3 + flatten + depth–normal | 22.74 | 0.98% | **1.82** | 6.5° | 0.6% |
+
+  Against the old default: world-level wall error −64% (m-block) and −23% (vyas_room),
+  depth error −21% and −23%, wall normals −29%, PSNR +0.02 and −0.24 dB (repeat-run
+  noise 0.1–0.35 dB). Per-view flat rms hid this: the older raw-MVSAnywhere + per-frame
+  planes arm leads per view (0.64%) but ties or loses in world space (1.06 / 2.40).
+- **Round 2 critical path (due 30-11-26):** (1) viewer integration of POIs, search,
+  routes and guided walk (clone of the viewer repository, branch `r2/nav-poi`, from the
+  viewer kit); (2) pipeline stages `navmap → pois → viewer_bundle`, preset, quickstart
+  and licence table (branch `r2/stages`); (3) full-length training of the showcase
+  captures with the preset, scene + bundle from the same run; (4) deployment by the
+  viewer's owner; (5) 3–5 minute demo video; (6) repository branch pushed and one master
+  document with the links. Open with the team: which captures are shown; who deploys;
+  merging `feat/r2-glass-mirrors` with the unified branch.
+
 ## 13-11-26 13:40:00 IST — spacegen Round 2: first A/B of the merged packages
 
 - **Status:** recorded; defaults unchanged pending new_home and the surface model.
