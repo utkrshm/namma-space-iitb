@@ -14,6 +14,33 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 13-11-26 08:55:00 IST — WP6: points of interest, rooms and search (`pois*.py`)
+
+- **Status:** adopted on `r2/pois`; steps 1–8 done, step 9 (open-vocabulary names) not started.
+- **Decision:**
+  - POIs come from what the pipeline already has: ADE20K segmenter labels (150 classes, local
+    model) lifted with the fused depth and the camera poses, clustered per class on a voxel grid,
+    kept when seen in several frames from different positions with a plausible size.
+  - Each POI gets a *standing point* on the navigation grid (walkable, clear line to the object,
+    camera positions that saw it first) and is exported only with a route when `navmap.route`
+    finds one from the first camera position. No standing point means no route, not a guess.
+  - Rooms are the walkable grid cut at doorway-like bottlenecks (watershed on clear width);
+    names are proposed from contents and are low-confidence on purpose.
+  - Venue names are manual (`pois_manual.json`), merged on every run; ids are class + centre on a
+    0.5 m grid so edits stay attached.
+  - Search is plain text (normalise, stem, typo tolerance, synonyms, "X in ROOM") with rules short
+    enough to port: `nav_demo.html` repeats the search and the A* planner in JavaScript and a test
+    compares both with Python's under Node.
+- **Rationale and trade-offs:** no new model, no download, no cloud. `min_frames` 8 (not 3): with 3,
+  one POI in three was wrong on the hostel capture. Objects the segmenter misses (or calls by
+  another name) are missed; size words only when measured. Standing points need walkable cells
+  near the object, so captures with a thin walkable strip give few reachable POIs.
+- **Affected components:** new `pois.py`, `pois_rooms.py`, `pois_search.py`, `pois_export.py`,
+  `templates/nav_demo.html`, `scripts/pois.py`, `config.PoiConfig`, `tests/test_pois.py`. No other
+  module changed.
+- **Completion criteria:** tests in `tests/test_pois.py` pass; `scripts/pois.py` on new_home,
+  vyas_room and room_m_block runs with the checks recorded in the report.
+
 ## 12-11-26 18:37:32 IST — WP2: one fused depth prior per image (`depth_fusion.py`)
 
 - **Status:** adopted on `r2/depth-fusion`; default on (`splat.depth_fusion=true`,

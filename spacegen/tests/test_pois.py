@@ -332,14 +332,16 @@ NODE_DRIVER = """
 const fs = require('fs');
 const html = fs.readFileSync(process.argv[1], 'utf8');
 const logic = html.match(/<script id="logic">([\\s\\S]*?)<\\/script>/)[1];
-const data = JSON.parse(html.match(/<script id="data" type="application\\/json">([\\s\\S]*?)<\\/script>/)[1].replace(/<\\\\\\//g, '</'));
+const raw = html.match(/<script id="data" type="application\\/json">([\\s\\S]*?)<\\/script>/)[1];
+const data = JSON.parse(raw.replace(/<\\\\\\//g, '</'));
 const m = {exports: {}};
 new Function('module', logic)(m);
 const {search, route, makeGrid, normalise} = m.exports;
 const jobs = JSON.parse(process.argv[2]);
 const g = makeGrid(data.grid);
 const out = {routes: jobs.routes.map(([a, b]) => { const r = route(g, a, b);
-  return r.found ? {found: true, length: r.length_m, poly: r.polyline, steps: r.steps.map((s) => s.text)} : {found: false}; }),
+  return r.found ? {found: true, length: r.length_m, poly: r.polyline,
+    steps: r.steps.map((s) => s.text)} : {found: false}; }),
   searches: jobs.queries.map((q) => search(data.index, q, 5).map((h) => [h.id, h.score])),
   tokens: jobs.queries.map((q) => normalise(q))};
 console.log(JSON.stringify(out));

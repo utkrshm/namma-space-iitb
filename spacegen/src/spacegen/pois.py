@@ -21,8 +21,9 @@ footprint and height plausible for its class (`CLASSES`); anything else is dropp
 **Names.** ``label`` in plain words; size words only when measured: a sofa 1.3–1.8 m long is
 a "2-seater sofa", 1.8–2.6 m a "3-seater sofa", else "sofa"; a bed under 1.2 m wide a "single
 bed", 1.35–2.2 m wide (and 1.7 m long) a "double bed", else "bed"; a table with two chairs
-within 1.5 m (1.4 m long) or three chairs a "dining table". ``aliases`` and ``hints`` (what one does there: sit, sleep)
-feed `pois_search`. Ids are the class and the centre on a 0.5 m grid (``bed-x+3y-5``), so
+within 1.5 m (1.4 m long) or three chairs a "dining table". ``aliases`` and ``hints`` (what
+one does there: sit, sleep) feed `pois_search`. Ids are the class and the centre on a 0.5 m
+grid (``bed-x+3y-5``), so
 they survive re-runs on other frames; manual edits find their POI by id, falling back to the
 nearest POI of the class within 0.75 m of the position in the id.
 
@@ -77,7 +78,7 @@ GROUPS = {
     "seating": SEATING,
     "tables": ("table", "coffee table", "desk", "counter", "countertop", "kitchen island"),
     "storage": ("cabinet", "wardrobe", "chest of drawers", "bookcase", "shelf"),
-    "screens": ("television receiver", "computer", "monitor", "screen"),
+    "screens": ("television receiver", "computer", "monitor", "screen", "painting", "mirror"),
 }
 
 
@@ -389,25 +390,24 @@ def _instances(recs: Records, key: str, spec: ObjectClass, cam_xy, cfg: PoiConfi
 
 
 def _suppress_overlaps(found: list[dict]) -> list[dict]:
-    """Of two instances of one furniture group that mostly share a footprint, keep the larger."""
-    group_of = {k: g for g, keys in GROUPS.items() for k in keys}
+    """Of two instances of one furniture group that mostly share a footprint, keep the one whose
+    class comes first in ``GROUPS`` (a sofa before an armchair, a television before a painting);
+    the segmenter often names one object twice."""
+    rank = {k: (g, n) for g, keys in GROUPS.items() for n, k in enumerate(keys)}
     drop = set()
-    order = sorted(range(len(found)), key=lambda i: -found[i]["voxels"])
+    order = sorted(
+        (i for i, f in enumerate(found) if f["key"] in rank),
+        key=lambda i: (rank[found[i]["key"]][1], -found[i]["voxels"]),
+    )
     for a_pos, a in enumerate(order):
         if a in drop:
             continue
         for b in order[a_pos + 1 :]:
             fa, fb = found[a], found[b]
-            if (
-                b in drop
-                or group_of.get(fa["key"]) != group_of.get(fb["key"])
-                or fa["key"] not in group_of
-            ):
+            if b in drop or rank[fa["key"]][0] != rank[fb["key"]][0]:
                 continue
-            share = len(fa["footprint"] & fb["footprint"]) / max(
-                min(len(fa["footprint"]), len(fb["footprint"])), 1
-            )
-            if share >= 0.5:
+            smaller = max(min(len(fa["footprint"]), len(fb["footprint"])), 1)
+            if len(fa["footprint"] & fb["footprint"]) / smaller >= 0.5:
                 drop.add(b)
     return [f for i, f in enumerate(found) if i not in drop]
 

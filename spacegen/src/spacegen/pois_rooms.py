@@ -26,8 +26,8 @@ Method (watershed on the width of free space):
 
 Naming (`name_rooms`) uses the POIs inside: bathroom (toilet, bathtub, shower), kitchen
 (refrigerator, stove, oven, microwave, dishwasher, or sink with a counter), bedroom (bed),
-living room (sofa), dining area (table and two chairs), study (desk or computer), corridor
-(no content, long and narrow), else "room N".
+living room (sofa), dining area (a "dining table": long, with chairs around it), study (desk or
+computer), corridor (no content, long and narrow), else "room N".
 """
 
 from __future__ import annotations
@@ -297,7 +297,7 @@ def _name_from_contents(classes: list[str], room: dict) -> tuple[str | None, flo
         return "bedroom", 0.8
     if "sofa" in have:
         return "living room", 0.8 if "television receiver" in have else 0.6
-    if "table" in have and classes.count("chair") >= 2:
+    if "dining table" in have:
         return "dining area", 0.5
     if have & {"desk", "computer"}:
         return "study", 0.5
@@ -315,7 +315,9 @@ def name_rooms(rooms: list[dict], pois: list[dict]) -> None:
     ordered = sorted(rooms, key=lambda r: (r["centre_m"][0], r["centre_m"][1]))
     names = {}
     for room in ordered:
-        classes = [p["class"] for p in pois if p.get("room") == room["id"] and p.get("class")]
+        inside = [p for p in pois if p.get("room") == room["id"]]
+        classes = [p["class"] for p in inside if p.get("class")]
+        classes += [p["label"] for p in inside if p["label"] == "dining table"]
         room["contents"] = sorted(set(classes))
         names[room["id"]] = _name_from_contents(classes, room)
     totals: dict[str, int] = {}
