@@ -52,6 +52,26 @@ Flatness (``flat_rms``, ``flat_p90``, ``normal_deg``, ``floor_tilt``; lower)
   - ``bump_legacy``: ``geometry_report.py``'s old ``bump`` (one plane, median distance /
     median depth over all region points), to check agreement with older reports.
 
+World-level flatness (``world_rms``, ``world_rms_area``, ``world_p90``, ``world_surfaces``,
+``world_offset``, ``floor_world_rms``, ``floor_world_tilt``; ``*_train``; lower; needs the frame)
+  Per-view flatness cannot see a wall that is flat in each view but offset or tilted between
+  views. The planes fitted in each region (up to 1500 inlier points each) of every held-out view
+  are moved into world space and grouped into physical surfaces without any reference: same
+  kind, normals within 10° and the piece's median distance to the surface plane under 0.2 camera
+  heights (greedy from the largest piece, surfaces refitted and pieces reassigned once;
+  the run's depth/planar/planes.json is not used). One plane per surface is fitted to the
+  pooled points (least squares, refitted on the points within 3 MAD, 4 rounds); surfaces seen in
+  ≥ 3 views with ≥ 300 points count. Distances are in percent of the frame's camera height H
+  (so they depend on the frame). ``world_rms``: RMS distance to the surface plane over all
+  inlier points of all surfaces; ``world_rms_area``: mean of the per-surface RMS weighted by
+  surface area (Σ z² of its points); ``world_p90``: 90th percentile of the distance;
+  ``world_surfaces``: number of surfaces; ``world_offset``: median over surfaces of the standard
+  deviation, over views, of each view's median signed offset from the plane; ``floor_world_rms``
+  and ``floor_world_tilt`` (degrees between the largest floor plane and the frame's up). The
+  per-frame value used by ``compare`` is each view's RMS against its surface planes. The
+  ``*_train`` numbers repeat this for up to 24 evenly spaced training views. A surface whose
+  views disagree by more than 0.2 H splits into two and then looks flat: check ``world_surfaces``.
+
 Cross-view consistency (``cv_med``, ``cv_p90``; lower; needs no prior)
   For held-out view i and its neighbours j = i ± 3 and i ± 6 in capture order (cameras.json
   order; skipped past the ends and when the optical axes differ by more than 45°): every
@@ -155,6 +175,7 @@ METRICS = {
     "flat_rms": ("flat rms", -1, 0.0, False, False),
     "normal_deg": ("normal deg", -1, 0.0, False, False),
     "floor_tilt": ("floor tilt", -1, 0.0, True, False),
+    "world_rms": ("world rms %H", -1, 0.0, True, False),
     "cv_med": ("cv med", -1, 0.0, False, False),
     "holes": ("holes", -1, 0.0, True, False),
     "floaters": ("floaters", -1, 0.0, True, False),
@@ -426,8 +447,184 @@ def region_flatness(depth, alpha, labels, kinds, k, normals, to_world, up, rng) 
                 if kind == "floor":
                     tilt = abs(float((to_world @ normal) @ up))
                     record["tilt_deg"] = float(np.degrees(np.arccos(min(1.0, tilt))))
+                # Points of each fitted plane (camera frame), for the world-level metric.
+                record["pieces"] = []
+                for number, (n, d, _) in enumerate(kept):
+                    chosen = inlier & (nearest == number)
+                    if chosen.sum() < 100:
+                        continue
+                    sample = np.flatnonzero(chosen)
+                    if len(sample) > WORLD_POINTS:
+                        sample = rng.choice(sample, WORLD_POINTS, replace=False)
+                    record["pieces"].append(
+                        {"kind": kind, "normal": n, "offset": d, "points": points[sample]}
+                    )
             records.append(record)
     return records
+
+
+# ---------------------------------------------------------------- world-level flatness
+
+WORLD_POINTS = 1500  # points kept per fitted plane of a region
+WORLD_ANGLE = 10.0  # degrees: planes of one surface differ by less than this
+WORLD_TRAIN_VIEWS = 24  # evenly spaced training views for the second world number
+WORLD_OFFSET = 0.2  # camera heights: and the median distance of their points to it is under this
+
+
+def world_pieces(records, camera, view) -> list[dict]:
+    """The fitted planes of one view's regions in world coordinates: ``{kind, view, normal,
+    offset (n·x + d = 0), points [M,3], weight [M]}`` (weight = z², the area of a pixel)."""
+    to_world = camera.camera_to_world
+    pieces = []
+    for record in records:
+        for piece in record.get("pieces", []):
+            normal = to_world[:3, :3] @ piece["normal"]
+            local = piece["points"]
+            pieces.append(
+                {
+                    "kind": piece["kind"],
+                    "view": view,
+                    "normal": normal,
+                    "offset": float(piece["offset"] - normal @ to_world[:3, 3]),
+                    "points": local @ to_world[:3, :3].T + to_world[:3, 3],
+                    "weight": local[:, 2] ** 2,
+                }
+            )
+    return pieces
+
+
+def robust_plane(points: np.ndarray, normal: np.ndarray, offset: float, height: float):
+    """Least-squares plane through the points near ``(normal, offset)``, refitted four times
+    on the points within 3 robust standard deviations (MAD) of it. Returns
+    ``(normal, offset, inlier mask)`` or None when fewer than 50 points are near."""
+    keep = np.abs(points @ normal + offset) < 0.1 * height
+    for _ in range(4):
+        chosen = points[keep]
+        if len(chosen) < 50:
+            return None
+        centre = chosen.mean(0)
+        axes = np.linalg.svd(chosen - centre, full_matrices=False)[2]
+        normal = axes[2] * np.sign(axes[2] @ normal)
+        offset = float(-normal @ centre)
+        residual = points @ normal + offset
+        mad = np.median(np.abs(residual[keep] - np.median(residual[keep]))) * 1.4826
+        keep = np.abs(residual) < max(3 * mad, 1e-4 * height)
+    return normal, offset, keep
+
+
+def cluster_surfaces(pieces: list[dict], height: float) -> list[dict]:
+    """Group per-view planes that are the same physical surface: same kind, normals within
+    ``WORLD_ANGLE`` degrees and the piece's median distance to the surface plane under
+    ``WORLD_OFFSET`` camera heights. Greedy from the largest piece, then the surfaces are
+    refitted (robustly, on all their points) and every piece reassigned once. Returns
+    ``[{kind, normal, offset, members: [piece indices]}]``."""
+    order = sorted(range(len(pieces)), key=lambda i: -len(pieces[i]["points"]))
+    surfaces: list[dict] = []
+    for _ in range(2):
+        for surface in surfaces:
+            surface["members"] = []
+        for i in order:
+            piece, best = pieces[i], None
+            for surface in surfaces:
+                if surface["kind"] != piece["kind"]:
+                    continue
+                cosine = min(1.0, abs(float(piece["normal"] @ surface["normal"])))
+                if math.degrees(math.acos(cosine)) > WORLD_ANGLE:
+                    continue
+                distance = float(
+                    np.median(np.abs(piece["points"] @ surface["normal"] + surface["offset"]))
+                )
+                if distance < WORLD_OFFSET * height and (best is None or distance < best[0]):
+                    best = (distance, surface)
+            if best is None:
+                surfaces.append(
+                    {
+                        "kind": piece["kind"],
+                        "normal": piece["normal"],
+                        "offset": piece["offset"],
+                        "members": [i],
+                    }
+                )
+            else:
+                best[1]["members"].append(i)
+        for surface in surfaces:
+            if len(surface["members"]) < 1:
+                continue
+            points = np.concatenate([pieces[i]["points"] for i in surface["members"]])
+            fit = robust_plane(points, surface["normal"], surface["offset"], height)
+            if fit is not None:
+                surface["normal"], surface["offset"] = fit[0], fit[1]
+        surfaces = [s for s in surfaces if s["members"]]
+    return surfaces
+
+
+def world_flatness(pieces: list[dict], height: float, up: np.ndarray) -> dict:
+    """World-level flatness of the pooled planes (module docstring). Returns the summary
+    (percent of camera height) and ``per_view``: {view: RMS of that view's inliers}."""
+    surfaces = cluster_surfaces(pieces, height)
+    rows, per_view, offsets = [], {}, []
+    squares, weights, absolute = [], [], []
+    for surface in surfaces:
+        members = surface["members"]
+        views = {pieces[i]["view"] for i in members}
+        points = np.concatenate([pieces[i]["points"] for i in members])
+        if len(views) < 3 or len(points) < 300:
+            continue
+        fit = robust_plane(points, surface["normal"], surface["offset"], height)
+        if fit is None:
+            continue
+        normal, offset, keep = fit
+        weight = np.concatenate([pieces[i]["weight"] for i in members])
+        residual = (points @ normal + offset) / height * 100
+        squares.append(residual[keep] ** 2)
+        weights.append(weight[keep])
+        absolute.append(np.abs(residual[keep]))
+        medians = []
+        start = 0
+        for i in members:
+            count = len(pieces[i]["points"])
+            piece_keep = keep[start : start + count]
+            piece_residual = residual[start : start + count]
+            start += count
+            if piece_keep.sum():
+                total = per_view.setdefault(pieces[i]["view"], [0.0, 0])
+                total[0] += float((piece_residual[piece_keep] ** 2).sum())
+                total[1] += int(piece_keep.sum())
+                medians.append(float(np.median(piece_residual[piece_keep])))
+        offsets.append(float(np.std(medians)))
+        rows.append(
+            {
+                "kind": surface["kind"],
+                "views": len(views),
+                "points": int(keep.sum()),
+                "rms": float(np.sqrt(np.mean(residual[keep] ** 2))),
+                "area": float(weight[keep].sum()),
+                "tilt": float(np.degrees(np.arccos(min(1.0, abs(float(normal @ up)))))),
+                "inliers": float(keep.mean()),
+            }
+        )
+    summary = {"world_surfaces": len(rows)}
+    if rows:
+        square, weight, absolute = (np.concatenate(x) for x in (squares, weights, absolute))
+        areas = np.array([r["area"] for r in rows])
+        summary.update(
+            world_rms=float(np.sqrt(square.mean())),
+            world_rms_area=float(
+                sum(r["rms"] * a for r, a in zip(rows, areas, strict=True)) / areas.sum()
+            ),
+            world_p90=float(np.percentile(absolute, 90)),
+            world_offset=float(np.median(offsets)),
+            world_inliers=float(np.mean([r["inliers"] for r in rows])),
+        )
+        floors = [r for r in rows if r["kind"] == "floor"]
+        if floors:
+            floor = max(floors, key=lambda r: r["points"])
+            summary.update(floor_world_rms=floor["rms"], floor_world_tilt=floor["tilt"])
+    return {
+        "summary": summary,
+        "per_view": {v: math.sqrt(a / b) for v, (a, b) in per_view.items()},
+        "surfaces": rows,
+    }
 
 
 # ---------------------------------------------------------------- mirrors
@@ -643,6 +840,7 @@ def score_arm(ctx: Context, arm: str, device) -> tuple[dict, dict]:
     ]
     per_frame = {key: {} for key in METRICS}
     pooled = {"sfm": [], "flat": [], "normal": [], "tilt": [], "cv": [], "bump": []}
+    world = []
     dropped = kept = 0
     mirror_totals = {"at": 0, "nearer": 0, "beyond": 0, "empty": 0}
     entry_totals = {
@@ -708,6 +906,7 @@ def score_arm(ctx: Context, arm: str, device) -> tuple[dict, dict]:
         dropped += sum(r["dropped"] for r in regions)
         kept += sum(not r["dropped"] for r in regions)
         pooled["bump"] += [r["bump_legacy"] for r in regions]
+        world += world_pieces([r for r in regions if not r["dropped"]], camera, stem)
         pooled["flat"] += [r["rms"] for r in regions if "rms" in r]
         pooled["normal"] += [r["normal_deg"] for r in regions if "normal_deg" in r]
         pooled["tilt"] += [r["tilt_deg"] for r in regions if "tilt_deg" in r]
@@ -790,6 +989,36 @@ def score_arm(ctx: Context, arm: str, device) -> tuple[dict, dict]:
                 left, right = normal_image(depth, k), to_uint8(moved)
             tiles[index] = (stem, left, right)
 
+    # World-level flatness: held-out views, and a fixed subset of training views.
+    flat_world = world_flatness(world, height, up)
+    for stem, value in flat_world["per_view"].items():
+        per_frame["world_rms"][stem] = value
+    train_world = {}
+    if train:
+        step = max(1, len(train) // WORLD_TRAIN_VIEWS)
+        pieces = []
+        for index in train[::step][:WORLD_TRAIN_VIEWS]:
+            camera = small_camera(cameras[index], SETTINGS["long_side"])
+            depth, alpha = render_depth(model, camera, blank)
+            normals = depth_normals(
+                depth, torch.tensor(camera.intrinsics, dtype=depth.dtype, device=device)
+            )
+            regions = region_flatness(
+                depth.cpu().numpy(),
+                alpha.cpu().numpy(),
+                ctx.labels(camera),
+                ctx.label_kinds(),
+                camera.intrinsics,
+                normals.cpu().numpy(),
+                camera.camera_to_world[:3, :3],
+                up,
+                np.random.default_rng(5000 + index),
+            )
+            pieces += world_pieces(
+                [r for r in regions if not r["dropped"]], camera, Path(camera.name).stem
+            )
+        train_world = world_flatness(pieces, height, up)["summary"]
+
     # Aggregate.
     for key in IMAGE_KEYS:
         for stem, frame in by_frame.items():
@@ -829,6 +1058,8 @@ def score_arm(ctx: Context, arm: str, device) -> tuple[dict, dict]:
         mirror_empty=mirror_totals["empty"] / mirror_pixels if mirror_pixels else None,
         behind=behind,
         gaussians=int(model.count),
+        **flat_world["summary"],
+        **{f"{k}_train": v for k, v in train_world.items()},
     )
     overrides = folder / "overrides.json"
     result = {
@@ -851,6 +1082,7 @@ def score_arm(ctx: Context, arm: str, device) -> tuple[dict, dict]:
         },
         "summary": summary,
         "per_frame": per_frame,
+        "world_surfaces": flat_world["surfaces"],
     }
     del model
     torch.cuda.empty_cache()
@@ -895,6 +1127,14 @@ COLUMNS = [
     ("flat_p90", "flat p90", "{:.4f}"),
     ("normal_deg", "normal deg", "{:.1f}"),
     ("floor_tilt", "floor tilt", "{:.1f}"),
+    ("world_rms", "world rms %H", "{:.2f}"),
+    ("world_rms_area", "world rms area", "{:.2f}"),
+    ("world_p90", "world p90", "{:.2f}"),
+    ("world_surfaces", "surfaces", "{}"),
+    ("world_offset", "view offset %H", "{:.2f}"),
+    ("floor_world_rms", "floor world rms", "{:.2f}"),
+    ("floor_world_tilt", "floor world tilt", "{:.1f}"),
+    ("world_rms_train", "world rms train", "{:.2f}"),
     ("bump_legacy", "bump (old)", "{:.4f}"),
     ("cv_med", "cv med", "{:.4f}"),
     ("cv_p90", "cv p90", "{:.3f}"),
@@ -912,9 +1152,8 @@ COLUMNS = [
 
 def load_arms(out: Path, order: list[str] | None = None) -> dict[str, dict]:
     found = {p.parent.name: json.loads(p.read_text()) for p in out.glob("*/scoreboard.json")}
-    names = [n for n in (order or []) if n in found] + sorted(
-        n for n in found if n not in (order or [])
-    )
+    order = list(dict.fromkeys(order or []))
+    names = [n for n in order if n in found] + sorted(n for n in found if n not in order)
     return {n: found[n] for n in names}
 
 
@@ -1008,6 +1247,7 @@ def same_frames(base: dict, other: dict, name: str) -> None:
 
 
 def command_score(args) -> None:
+    args.arms = list(dict.fromkeys(args.arms))
     run = args.run.resolve()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -1028,10 +1268,28 @@ def command_score(args) -> None:
         (folder / "scoreboard.json").write_text(json.dumps(clean(result), indent=1) + "\n")
         save_tiles(out, arm, tiles, ctx)
         print(f"scored {arm}: " + json.dumps(clean(result["summary"])))
-    order = list(previous) + [a for a in args.arms if a not in previous]
+    order = list(dict.fromkeys([*previous, *args.arms]))
     arms = load_arms(out, order)
     print(write_tables(out, arms))
     build_sheet(out, list(arms))
+
+
+def repeat_noise(arms: dict, pair: list[str]) -> dict[str, float]:
+    """Per metric, the absolute difference of the per-frame means of two repeats of the same
+    training (same frames), the run-to-run noise a difference between arms must exceed."""
+    first, second = pair
+    for name in pair:
+        if name not in arms:
+            sys.exit(f"{name}: no scoreboard.json (declared as a repeat)")
+    same_frames(arms[first], arms[second], second)
+    noise = {}
+    for key in METRICS:
+        a = arms[first]["per_frame"].get(key, {})
+        b = arms[second]["per_frame"].get(key, {})
+        pairs = [(a[s], b[s]) for s in a if a.get(s) is not None and b.get(s) is not None]
+        if len(pairs) >= 2:
+            noise[key] = abs(float(np.mean([y - x for x, y in pairs])))
+    return noise
 
 
 def command_compare(args) -> None:
@@ -1041,9 +1299,15 @@ def command_compare(args) -> None:
         if name not in arms:
             sys.exit(f"{name}: no scoreboard.json in {out}")
     base = arms[args.base]
-    lines = [f"# Paired comparison against {args.base}", ""]
-    lines.append("| arm | metric | base | arm | change [95% interval] | n | verdict |")
-    lines.append("|---|---|---|---|---|---|---|")
+    noise = repeat_noise(arms, args.repeat) if args.repeat else {}
+    title = f"# Paired comparison against {args.base}"
+    if args.repeat:
+        title += f" (repeat-run noise from {args.repeat[0]} vs {args.repeat[1]}, one pair)"
+    lines = [title, ""]
+    lines.append(
+        "| arm | metric | base | arm | change [95% interval] | repeat noise | n | verdict |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|")
     for name in args.arms:
         other = arms[name]
         same_frames(base, other, name)
@@ -1062,22 +1326,27 @@ def command_compare(args) -> None:
             notes.append("mirror reference differs: mirror metrics n/a")
         for key, (label, direction, floor, uses_frame, uses_reference) in METRICS.items():
             if (uses_frame and not frame_same) or (uses_reference and not reference_same):
-                lines.append(f"| {name} | {label} | | | | | n/a |")
+                lines.append(f"| {name} | {label} | | | | | | n/a |")
                 continue
             stems = base["frames"]
-            a = [base["per_frame"][key].get(s) for s in stems]
-            b = [other["per_frame"][key].get(s) for s in stems]
+            a = [base["per_frame"].get(key, {}).get(s) for s in stems]
+            b = [other["per_frame"].get(key, {}).get(s) for s in stems]
             a = [np.nan if v is None else v for v in a]
             b = [np.nan if v is None else v for v in b]
             test = paired_bootstrap(a, b, direction, floor, seed=sorted(METRICS).index(key))
             if test["mean"] is None:
                 continue
+            verdict, level = test["verdict"], noise.get(key)
+            if level is not None and abs(test["mean"]) <= level and verdict != "within noise":
+                verdict = "within noise (repeat runs differ as much)"
             lines.append(
                 f"| {name} | {label} | {np.nanmean(a):.4g} | {np.nanmean(b):.4g} | "
-                f"{test['mean']:+.4g} [{test['low']:+.4g}, {test['high']:+.4g}] | {test['n']} | "
-                f"{test['verdict']} |"
+                f"{test['mean']:+.4g} [{test['low']:+.4g}, {test['high']:+.4g}] | "
+                f"{'' if level is None else f'{level:.3g}'} | {test['n']} | {verdict} |"
             )
-        lines += [f"| {name} | note | {'; '.join(notes) or 'frame and reference match'} | | | | |"]
+        lines += [
+            f"| {name} | note | {'; '.join(notes) or 'frame and reference match'} | | | | | |"
+        ]
     text = "\n".join(lines) + "\n"
     (out / f"compare_{args.base}.md").write_text(text)
     print(text)
@@ -1108,6 +1377,9 @@ def main() -> None:
     comparer.add_argument("out", type=Path, help="the --out folder of `score`")
     comparer.add_argument("base")
     comparer.add_argument("arms", nargs="+")
+    comparer.add_argument(
+        "--repeat", nargs=2, metavar=("ARM_A", "ARM_B"), help="two repeats of one training"
+    )
 
     maker = commands.add_parser("make-reference")
     maker.add_argument("run", type=Path)
