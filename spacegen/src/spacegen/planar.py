@@ -1023,6 +1023,7 @@ def render_target(
         )
         for code in range(1, len(PLANAR) + 1)
     }
+    any_planar = eroded[1] | eroded[2] | eroded[3]
     fill_kernel = np.ones((2 * settings.fill + 1,) * 2, np.uint8)
     camera_to_world = np.linalg.inv(world_to_camera)
     best = np.full((rows, columns), np.inf, np.float32)
@@ -1041,7 +1042,10 @@ def render_target(
         normal = rotation @ plane.normal
         offset = float(plane.offset - normal @ translation)
         target = plane_inverse_depth(rays, normal, offset).astype(np.float32)
-        region = eroded[plane.kind] & (target > 0)
+        # Any wall, floor or ceiling pixel may take any plane: segmenters call a floor
+        # seen from above "wall" (room_m: 36 frames). Another kind's plane must pass the
+        # strict test.
+        region = any_planar & (target > 0)
         if not region.any():
             continue
         z = np.where(region, 1 / np.maximum(target, 1e-9), 0)
@@ -1049,28 +1053,33 @@ def render_target(
         region &= extents[k].contains(world)
         if not region.any():
             continue
-        covered |= region
+        same_kind = eroded[plane.kind]
+        covered |= region & same_kind
         measured = region & has_depth
-        ratio = 1 / (target[measured] * depth[measured]) if measured.any() else np.ones(1)
-        rendered.append((plane, target, region, measured, float(np.median(ratio)), measured.sum()))
+        own = measured & same_kind  # the scale is judged on the plane's own kind
+        ratio = 1 / (target[own] * depth[own]) if own.any() else np.ones(1)
+        rendered.append(
+            (plane, target, region, measured, same_kind, float(np.median(ratio)), own.sum())
+        )
 
     # The frame's depth scale against the world: one robust value for all planes, so a
     # surface off by its own amount (furniture called wall) still disagrees.
-    scales = np.array([r[4] for r in rendered if abs(r[4] - 1) < settings.mono_scale_rel])
-    weights = np.array([r[5] for r in rendered if abs(r[4] - 1) < settings.mono_scale_rel], float)
+    scales = np.array([r[5] for r in rendered if abs(r[5] - 1) < settings.mono_scale_rel])
+    weights = np.array([r[6] for r in rendered if abs(r[5] - 1) < settings.mono_scale_rel], float)
     frame_scale = _weighted_median(scales, weights + 1e-9) if len(scales) else 1.0
 
     # Pass 2: agreement after rescaling.
-    for plane, target, region, measured, plane_scale, _ in rendered:
+    for plane, target, region, measured, same_kind, plane_scale, own in rendered:
         scale = plane_scale if settings.rescale == "plane" else frame_scale
-        if abs(plane_scale - 1) >= settings.mono_scale_rel:
+        if own and abs(plane_scale - 1) >= settings.mono_scale_rel:
             continue
         error = np.full((rows, columns), np.inf, np.float32)
         ratio = 1 / (target[measured] * depth[measured])
         relative = np.abs(ratio / scale - 1)
-        error[measured] = np.where(relative < strict_limit[measured], relative, np.inf)
+        limit = np.where(same_kind[measured], strict_limit[measured], settings.stereo_rel)
+        error[measured] = np.where(relative < limit, relative, np.inf)
         agreeing = np.isfinite(error)
-        empty = region & ~has_depth
+        empty = region & same_kind & ~has_depth
         if empty.any() and agreeing.any():
             near = cv2.dilate(agreeing.astype(np.uint8), fill_kernel).astype(bool)
             error[empty & near] = settings.stereo_rel
