@@ -36,6 +36,29 @@ Record substantive decisions and their implementation steps here before executio
   the support/viewer code and the PLY readers all assume 3D Gaussians and gsplat's 3DGS
   `info`; the MCMC strategy would need its own 2DGS checks. The extra pass reuses all of
   them and also runs on the CPU.
+- **Probe findings (13-11, 3000 steps on room_m_block_v4, `outputs/spacegen/r2/wp3b/`):**
+  the variance form of the depth spread ran away (PSNR 22.0 → 12.7 dB), so the term is
+  now the relative standard deviation. Disc normals supervised by the prior without
+  flattening and consistency make walls bumpier (normal noise 11.7° → 26.2°, "both"
+  14.7°). Depth–normal consistency alone leaves per-view flatness unchanged but lowers
+  the world-space RMS of walls (one plane fitted over all held-out views) by 9% and the
+  offsets between views by 27%. The older, flatter arm (`mvsa_planar`) owes its walls
+  to per-frame planes fitted to MVSAnywhere depth: they cover 84% of wall, floor and
+  ceiling pixels against 52% for world planes, and give 20% lower world-space RMS with
+  the fused prior too; the fused prior's own weights there (depth 0.94, normal 0.80)
+  are not lower than the old prior's.
+  The old arm's door is ridged with wood grain in its normal map (door pixels are not in
+  the flatness regions); with flattening, consistency and depth spread the door and
+  walls are smooth and disc normals agree with depth normals. Flattening + consistency
+  0.05 + spread 0.3 lowers the SfM depth error 20%, the cross-view p90 from 0.5% to
+  0.3% and world-space wall RMS 13%, with held-out PSNR within noise; holes in stepped
+  views rise from 6.3% to 6.8%. Together with per-frame planes on MVSAnywhere depth:
+  world RMS −22%, per-view flatness 0.0081, normal noise 10.4° (old arm 8.5°), PSNR
+  −0.5 dB. The extra pass costs ×1.8–2.6 per render step (480–1920 px). gsplat's
+  `rasterization_2dgs` on the same model: ×7–9 per step.
+- **Recommendation for the 10k A/B:** `flatten_weight=0.1`, `depth_normal_weight=0.05`,
+  `depth_spread_weight=0.3`, `normal_prior_target=depth`; per-frame planes need the
+  plane fit to use the same stereo as the fusion (a `planar.py` change, not made here).
 - **Affected components:** `splat/surface.py` (new), `splat/train.py`, `config.py`.
 - **Completion criteria:** GPU tests on synthetic walls (`tests/test_surface.py`);
   3000-step probes on room_m_block_v4 scored with `scripts/scoreboard.py`
