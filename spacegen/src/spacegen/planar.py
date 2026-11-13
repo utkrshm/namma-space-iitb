@@ -538,6 +538,7 @@ class WorldSettings:
     # 9.7 % against the world planes on room_m); agreement is tested after one rescale
     # per frame ("frame") or per frame and plane ("plane"), at most mono_scale_rel.
     rescale: str = "frame"
+    prefer_rel: float = 0.03  # agreement a pixel gives up for the best-supported plane
     mono_scale_rel: float = 0.15  # larger per-frame rescaling: the plane is not in view
     # Keep stereo this close to the plane as the target (0: off). Off by default: kept
     # stereo values carry stereo noise into the normal target (new_home_r2: p90 16°
@@ -1071,8 +1072,13 @@ def render_target(
     weights = np.array([r[6] for r in rendered if abs(r[5] - 1) < settings.mono_scale_rel], float)
     frame_scale = _weighted_median(scales, weights + 1e-9) if len(scales) else 1.0
 
-    # Pass 2: agreement after rescaling.
+    # Pass 2: agreement after rescaling. Among the planes a pixel agrees with, the better
+    # supported one is preferred (up to ``prefer_rel`` of extra disagreement), so that
+    # all frames pick the same of two nearly coincident planes.
+    support = {id(r[0]): np.log1p(int((r[0].evidence.source != MONO).sum())) for r in rendered}
+    strongest = max(support.values(), default=1.0) or 1.0
     for plane, target, region, measured, same_kind, plane_scale, own in rendered:
+        penalty = settings.prefer_rel * (1 - support[id(plane)] / strongest)
         scale = plane_scale if settings.rescale == "plane" else frame_scale
         if own and abs(plane_scale - 1) >= settings.mono_scale_rel:
             continue
@@ -1086,8 +1092,8 @@ def render_target(
         if empty.any() and agreeing.any():
             near = cv2.dilate(agreeing.astype(np.uint8), fill_kernel).astype(bool)
             error[empty & near] = settings.stereo_rel
-        better = error < best
-        best[better] = error[better]
+        better = error + penalty < best
+        best[better] = error[better] + penalty
         inverse[better] = target[better]
         plane_id[better] = plane.id
 
