@@ -163,3 +163,79 @@ def test_make_reference_copies_planes_and_relabels(tmp_path):
     assert loaded["opaque"].tolist() == [False, True]
     assert math.isclose(loaded["tau"], value["tau"])
     assert scoreboard.load_reference(tmp_path / "missing.json", "cpu") is None
+
+
+def wall_views(scales, height=1.5):
+    """World pieces and the per-view relative flatness (percent of height) of a flat wall
+    seen from several cameras, each view's depth multiplied by ``1 + scale``."""
+    model = wall(0.0)
+    blank = torch.zeros((model.count, 3), device="cuda")
+    pieces, per_view = [], []
+    for number, scale in enumerate(scales):
+        eye = (-1.2 + 2.4 * number / (len(scales) - 1), -3.0 + 0.3 * (number % 3), 1.0)
+        camera = camera_at(eye, (0.0, 0.0, 1.0), size=(200, 150), name=f"{number:03d}")
+        with torch.no_grad():
+            depth, alpha = scoreboard.render_depth(model, camera, blank)
+            depth = depth * (1 + scale)
+            k = torch.tensor(camera.intrinsics, dtype=torch.float32, device="cuda")
+            normals = depth_normals(depth, k)
+        records = scoreboard.region_flatness(
+            depth.cpu().numpy(),
+            alpha.cpu().numpy(),
+            np.zeros(depth.shape, np.int16),
+            {0: "wall"},
+            camera.intrinsics,
+            normals.cpu().numpy(),
+            camera.camera_to_world[:3, :3],
+            np.array([0.0, 0.0, 1.0]),
+            np.random.default_rng(number),
+        )
+        assert records and not records[0]["dropped"]
+        z = float(depth[alpha > 0.5].median())
+        per_view.append(records[0]["rms"] * z / height * 100)
+        pieces += scoreboard.world_pieces(records, camera, camera.name)
+    return pieces, float(np.mean(per_view))
+
+
+@cuda
+def test_world_flatness_sees_per_view_depth_scale_errors_that_per_view_flatness_misses():
+    height = 1.5
+    up = np.array([0.0, 0.0, 1.0])
+    consistent, flat_view = wall_views([0.0] * 8)
+    steady = scoreboard.world_flatness(consistent, height, up)["summary"]
+    assert steady["world_surfaces"] == 1
+    assert steady["world_rms"] < 0.3 and flat_view < 0.3, (steady, flat_view)
+
+    scaled, scaled_view = wall_views([0.02, -0.02] * 4)
+    drifting = scoreboard.world_flatness(scaled, height, up)
+    assert drifting["summary"]["world_surfaces"] == 1
+    # Every view is still flat; the views disagree by about 2 % of a 3 m distance.
+    assert scaled_view < 0.3, scaled_view
+    assert drifting["summary"]["world_rms"] > 1.0, drifting["summary"]
+    assert drifting["summary"]["world_rms"] > 5 * scaled_view
+    assert set(drifting["per_view"]) == {f"{n:03d}" for n in range(8)}
+
+
+def test_comparison_dedupes_arms_and_a_repeat_pair_sets_the_noise(tmp_path):
+    arms = {}
+    rng = np.random.default_rng(2)
+    stems = [f"{i:05d}" for i in range(30)]
+    values = rng.uniform(20, 26, 30)
+    for name, shift in (("a", 0.0), ("a_rep", 0.15), ("b", 0.12)):
+        per_frame = {k: {} for k in scoreboard.METRICS}
+        per_frame["psnr"] = {s: float(v + shift) for s, v in zip(stems, values, strict=True)}
+        arms[name] = {
+            "frames": stems,
+            "val_cameras": {s: [0.0] * 12 for s in stems},
+            "per_frame": per_frame,
+        }
+    noise = scoreboard.repeat_noise(arms, ["a", "a_rep"])
+    assert abs(noise["psnr"] - 0.15) < 1e-9
+    assert "ssim" not in noise
+    for name, arm in arms.items():
+        folder = tmp_path / name
+        folder.mkdir()
+        arm.update(run="r", arm=name)
+        (folder / "scoreboard.json").write_text(json.dumps(arm))
+    found = scoreboard.load_arms(tmp_path, ["b", "a", "b", "a"])
+    assert list(found) == ["b", "a", "a_rep"]
