@@ -2,7 +2,7 @@
 
 Sources:
 - the Coorg BnB capture: about 30 experiments, 26–30 Oct 2026, recorded in the parent
-  repo's `docs/PLANS.md` and `docs/SPLATTING.md`;
+  repo's archived `docs/Reconstruction (R1)/PLANS.md` and `docs/Reconstruction (R1)/SPLATTING.md`;
 - the benchmark runs in [BENCHMARKS.md](BENCHMARKS.md);
 - published work on indoor Gaussian splatting.
 

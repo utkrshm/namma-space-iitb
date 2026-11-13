@@ -1,4 +1,4 @@
-# Free-viewpoint fine-tune of opencv/finetune_2 (see docs/PLANS.md, 30-10-26 10:30):
+# Free-viewpoint fine-tune of opencv/finetune_2 (see docs/Reconstruction (R1)/PLANS.md, 30-10-26 10:30):
 # random background (opaque surfaces), flat Gaussians and a stronger depth prior.
 # image: sfm_opencv_dense8, --initial-ply opencv/finetune_2/scene.ply
 

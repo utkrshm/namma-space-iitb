@@ -12,7 +12,7 @@ steps:
 3. **Transfer:** the splat was moved onto the new cameras (`transfer_splat.py`).
 4. **Fine-tune:** two passes, 12k + 8k steps.
 
-How it was made: [docs/SFM.md](../../docs/SFM.md) and [docs/SPLATTING.md](../../docs/SPLATTING.md).
+How it was made: [SFM.md](<../../docs/Reconstruction (R1)/SFM.md>) and [SPLATTING.md](<../../docs/Reconstruction (R1)/SPLATTING.md>).
 
 ## Files
 
@@ -71,7 +71,7 @@ tilts down the way the phone did. A level 360° turn from the middle of a room s
 nobody filmed from there, which come out smeared, and dark gaps under the ceiling.
 Training changes (opaque-surface and flatness terms, regrowing the Gaussians) were tried
 on 30 Oct and did not fix those views, so the model is unchanged; see
-[docs/SPLATTING.md](../../docs/SPLATTING.md).
+[SPLATTING.md](<../../docs/Reconstruction (R1)/SPLATTING.md>).
 
 Remaining limits come from the capture. The 199–201 s frames are motion-blurred, the 72–80 s ceiling has no texture,
 and no loop returns from the dining room. Scene units are arbitrary (SfM gauge).
