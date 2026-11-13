@@ -6,6 +6,13 @@ Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Tim
 
 ## Current Focus
 
+**Viewer kit (13-11-26 19:00 IST, branch `r2/viewer-kit`):** `spacegen/viewer_kit/` gives the
+web viewer search, picking, routes, a guided walk and collision (`navkit.js`, three.js helpers, demo page)
+from one `nav_bundle.json` per scene (`scripts/export_viewer_bundle.py`). Tested under Node against the
+Python planner and search on three real bundles; the floor to viewer mapping is proven against the viewer's
+own builder on `room_m_block_v4`. Not run in the real viewer or a browser with three.js; open questions in
+`spacegen/viewer_kit/README.md`.
+
 **Round 2 WP1 (12-11-26 19:00 IST, branch `r2/floor-scale`):** the floor is now the
 lowest real surface (`spacegen.floor`), not the bed top: camera height ×1.62 on
 vyas_room, ×1.66 on m-block, new_home unchanged; `scene_frame.json` v2 records the
