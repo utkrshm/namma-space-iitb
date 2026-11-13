@@ -28,6 +28,14 @@ import numpy as np
 import torch
 
 
+def save_atomic(path: Path, array: np.ndarray) -> None:
+    """Write ``path`` whole or not at all: a kill must not leave a truncated image behind."""
+    temporary = path.with_name(f".{path.name}.tmp")
+    with open(temporary, "wb") as stream:
+        np.save(stream, array)
+    temporary.replace(path)
+
+
 def load_model(repo: str, weights: str):
     sys.path.insert(0, repo)
     sys.path.insert(0, repo + "/src")
@@ -89,8 +97,14 @@ def main() -> None:
     report, started = {}, time.perf_counter()
     for index, stem in enumerate(stems):
         sources = [int(s) for s in job["sources"][index] if s >= 0]
+        # Resume: an image written by an earlier, interrupted run of this job is kept (the
+        # caller deletes the folder's images when the job changed).
+        if (out / f"{stem}.npy").exists():
+            kept = np.load(out / f"{stem}.npy")
+            report[stem] = {"measured": float((kept > 0).mean()), "sources": len(sources)}
+            continue
         if len(sources) < 2:
-            np.save(out / f"{stem}.npy", np.zeros((rows, columns), np.float16))
+            save_atomic(out / f"{stem}.npy", np.zeros((rows, columns), np.float16))
             report[stem] = {"measured": 0.0, "sources": len(sources)}
             continue
         height, width = image(index).shape[:2]
@@ -110,7 +124,7 @@ def main() -> None:
         depth = output["depth_masked"].float().cpu().numpy()
         depth = np.nan_to_num(depth, nan=0.0, posinf=0.0, neginf=0.0)
         depth = cv2.resize(depth, (columns, rows), interpolation=cv2.INTER_NEAREST) / unit
-        np.save(out / f"{stem}.npy", depth.astype(np.float16))
+        save_atomic(out / f"{stem}.npy", depth.astype(np.float16))
         report[stem] = {"measured": float((depth > 0).mean()), "sources": len(sources)}
         if index % 50 == 0:
             print(f"{index}/{len(stems)} {time.perf_counter() - started:.0f}s", flush=True)
@@ -122,9 +136,11 @@ def main() -> None:
         "seconds": time.perf_counter() - started,
     }
     text = json.dumps({"images": report, "summary": summary}, indent=1)
-    (out / "mvsa.json").write_text(text)
-    # The same index under the name `spacegen.mvs` consumers look for (seeding).
+    # The same index under the name `spacegen.mvs` consumers look for (seeding); mvsa.json
+    # is written last and marks the job as finished.
     (out / "mvs.json").write_text(text)
+    (out / ".mvsa.json.tmp").write_text(text)
+    (out / ".mvsa.json.tmp").replace(out / "mvsa.json")
     print(summary)
 
 

@@ -70,6 +70,20 @@ class DepthConfig:
     # fitted relative depth only extrapolates (`spacegen.depth.near_inverse_depth`). Empty:
     # off. Outdoor captures may prefer the Metric-Outdoor variant.
     metric_model: str = "depth-anything/Depth-Anything-V2-Metric-Indoor-Base-hf"
+    # Stereo depth source of the depth stage: "mvs" (own plane sweep, `MvsConfig`; runs only
+    # when ``mvs.enabled``), "mvsanywhere" (MVSAnywhere run in its own Python environment;
+    # an error when the tools below are missing) or "auto" (MVSAnywhere when the tools are
+    # there, else own MVS, with a log line). The MVSAnywhere weights are licensed for
+    # non-commercial use only (`spacegen.stereo`).
+    stereo: str = "mvs"
+    # The MVSAnywhere environment: its Python interpreter, the cloned nianticlabs/mvsanywhere
+    # repository and the weights folder. Empty: the environment variables
+    # SPACEGEN_MVSA_PYTHON, SPACEGEN_MVSA_REPO and SPACEGEN_MVSA_WEIGHTS, else missing.
+    mvsanywhere_python: str = ""
+    mvsanywhere_repo: str = ""
+    mvsanywhere_weights: str = ""
+    mvsanywhere_sources: int = 7  # source images per image
+    mvsanywhere_long_side: int = 640  # network input resolution (pixels, long side)
 
 
 @dataclass(frozen=True)
@@ -492,6 +506,8 @@ class PipelineConfig:
         """Copy with some keys of some sections overridden, e.g. ``splat={"steps": 7000}``."""
         merged = self.to_dict()
         for name, values in sections.items():
+            if name not in merged:
+                raise ValueError(f"Unknown configuration section: {name!r}")
             merged[name].update(values)
         return PipelineConfig.from_dict(merged)
 
