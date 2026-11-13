@@ -18,13 +18,7 @@ import argparse
 import json
 from pathlib import Path
 
-from spacegen.navmap import load_navgrid
-from spacegen.viewer_export import (
-    build_bundle,
-    read_ply_plan_points,
-    viewer_from_world_builder,
-    write_bundle,
-)
+from spacegen.viewer_export import export_bundle
 
 
 def main() -> None:
@@ -43,42 +37,20 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    grid = load_navgrid(args.nav)
-    contract = json.loads((args.pois / "pois.json").read_text())
+    if args.add_to_meta and not args.viewer_meta:
+        parser.error("--add-to-meta needs --viewer-meta")
 
-    matrix, source, unit, provenance = (
-        None,
-        "none: pass viewer_from_world to createNavKit",
-        None,
-        {},
+    result = export_bundle(
+        args.run,
+        args.nav,
+        args.pois,
+        args.out,
+        args.viewer_meta,
+        args.scene_frame,
+        args.splat_ply,
+        args.add_to_meta,
     )
-    if args.scene_frame:
-        frame = json.loads(args.scene_frame.read_text())
-        unit = float(frame["camera_height"]) * grid.mpu
-    if args.viewer_meta:
-        meta = json.loads(args.viewer_meta.read_text())
-        matrix = [float(v) for v in meta["viewer_from_world"]]
-        source = "meta.json of the web viewer's scene (exact)"
-        provenance["viewer_meta"] = str(args.viewer_meta)
-    elif args.scene_frame and args.splat_ply:
-        xyz, opacity = read_ply_plan_points(args.splat_ply)
-        matrix = viewer_from_world_builder(frame, xyz, opacity).flatten().tolist()
-        source = (
-            "web-viewer tools/build_scene.py arithmetic from scene_frame.json and the splat PLY"
-        )
-        provenance |= {"scene_frame": str(args.scene_frame), "splat_ply": str(args.splat_ply)}
-
-    provenance |= {"nav": str(args.nav), "pois": str(args.pois)}
-    bundle = build_bundle(args.run, grid, contract, matrix, source, unit, provenance)
-    sizes = write_bundle(args.out, bundle, args.pois)
-    if args.add_to_meta:
-        if not args.viewer_meta:
-            parser.error("--add-to-meta needs --viewer-meta")
-        meta = json.loads(args.viewer_meta.read_text())
-        meta["nav"] = {"url": "nav_bundle.json", "bytes": sizes["bundle_bytes"], "version": 1}
-        args.viewer_meta.write_text(json.dumps(meta, indent=1))
-    print(json.dumps({"out": str(args.out), "pois": len(bundle["pois"]),
-                      "rooms": len(bundle["rooms"]), **sizes}))  # fmt: skip
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

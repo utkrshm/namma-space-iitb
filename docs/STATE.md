@@ -2,9 +2,21 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `04-11-26 05:06:30 IST`
+**Last updated:** `13-11-26 23:59:00 IST`
 
 ## Current Focus
+
+**Round 2 one-command pipeline (13-11-26 23:59 IST, branch `r2/stages`):** `uv run spacegen run VIDEO --out RUN
+--preset round2 --until viewer_bundle` now makes the twin, `nav/`, `pois/` + `nav_demo.html` and
+`viewer/nav_bundle.json` (new stages `navmap`, `pois`, `viewer_bundle` after `splat`; `--from`/`--until`;
+stage records `stage.json`; they also run when the splat is skipped or failed). `depth.stereo = mvs |
+mvsanywhere | auto` runs MVSAnywhere (non-commercial weights) as a subprocess in its own environment,
+resumable per image, with a fallback to own MVS. `--preset round2` sets the validated geometry switches
+(defaults unchanged). Validated on a twin of `vyas_room_r2` (nav grid identical to the script on the same
+inputs, 29 POI ids equal to the script's and to `r2/wp6`; rerun skips all three stages) and a killed and
+resumed MVSAnywhere run of 6 images; tests in `spacegen/tests/test_stages.py` (synthetic COLMAP run).
+Not run: the sfm, depth and splat stages through the new pipeline code, and a full `--preset round2`
+training. See `spacegen/README.md` (quickstart, stages, licences).
 
 **Viewer kit (13-11-26 19:00 IST, branch `r2/viewer-kit`):** `spacegen/viewer_kit/` gives the
 web viewer search, picking, routes, a guided walk and collision (`navkit.js`, three.js helpers, demo page)

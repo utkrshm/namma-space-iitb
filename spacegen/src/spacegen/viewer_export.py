@@ -257,3 +257,67 @@ def write_bundle(out_dir, bundle: dict, pois_dir=None) -> dict:
     text = json.dumps(bundle, separators=(",", ":"))
     write_text_atomic(out / "nav_bundle.json", text)
     return {"bundle_bytes": len(text.encode()), "thumbnail_bytes": thumbs}
+
+
+def export_bundle(
+    name: str,
+    nav_dir,
+    pois_dir,
+    out_dir,
+    viewer_meta=None,
+    scene_frame=None,
+    splat_ply=None,
+    add_to_meta: bool = False,
+) -> dict:
+    """Read ``nav_dir`` (``grid.json`` + ``grid.npz``) and ``pois_dir`` (``pois.json``,
+    ``thumbs/``), choose the viewer-space matrix and write the bundle into ``out_dir``.
+
+    The matrix comes from, in order: ``viewer_meta`` (the ``meta.json`` the web viewer built
+    for this scene: exact), ``scene_frame`` + ``splat_ply`` (the viewer's arithmetic
+    repeated, see `viewer_from_world_builder`), or nothing (the viewer then passes its own
+    matrix to ``createNavKit``). With ``add_to_meta`` the bundle's URL is added to
+    ``viewer_meta``. Returns ``{"out", "pois", "rooms", "bundle_bytes", "thumbnail_bytes"}``.
+    """
+    from .navmap import load_navgrid
+
+    if add_to_meta and not viewer_meta:
+        raise ValueError("add_to_meta needs viewer_meta")
+    grid = load_navgrid(nav_dir)
+    contract = json.loads((Path(pois_dir) / "pois.json").read_text())
+
+    matrix, source, unit, provenance = (
+        None,
+        "none: pass viewer_from_world to createNavKit",
+        None,
+        {},
+    )
+    frame = json.loads(Path(scene_frame).read_text()) if scene_frame else None
+    if frame is not None:
+        unit = float(frame["camera_height"]) * grid.mpu
+    if viewer_meta:
+        meta = json.loads(Path(viewer_meta).read_text())
+        matrix = [float(v) for v in meta["viewer_from_world"]]
+        source = "meta.json of the web viewer's scene (exact)"
+        provenance["viewer_meta"] = str(viewer_meta)
+    elif frame is not None and splat_ply:
+        xyz, opacity = read_ply_plan_points(splat_ply)
+        matrix = viewer_from_world_builder(frame, xyz, opacity).flatten().tolist()
+        source = (
+            "web-viewer tools/build_scene.py arithmetic from scene_frame.json and the splat PLY"
+        )
+        provenance |= {"scene_frame": str(scene_frame), "splat_ply": str(splat_ply)}
+
+    provenance |= {"nav": str(nav_dir), "pois": str(pois_dir)}
+    bundle = build_bundle(name, grid, contract, matrix, source, unit, provenance)
+    sizes = write_bundle(out_dir, bundle, pois_dir)
+    if add_to_meta:
+        meta = json.loads(Path(viewer_meta).read_text())
+        meta["nav"] = {"url": "nav_bundle.json", "bytes": sizes["bundle_bytes"], "version": 1}
+        write_text_atomic(viewer_meta, json.dumps(meta, indent=1))
+
+    return {
+        "out": str(out_dir),
+        "pois": len(bundle["pois"]),
+        "rooms": len(bundle["rooms"]),
+        **sizes,
+    }

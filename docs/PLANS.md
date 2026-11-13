@@ -14,6 +14,35 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 13-11-26 23:59:00 IST — Round 2 pipeline: navigation, POIs and viewer bundle as stages, presets, stereo option
+
+- **Status:** adopted on `r2/stages` (from `feat/r2-glass-mirrors`).
+- **Decision:** wire the Round 2 modules into `spacegen.pipeline`: stages `navmap`, `pois` and
+  `viewer_bundle` after `splat` (`nav_stages.py`), `--from`/`--until`, a stage record `stage.json` per
+  folder (hash of the stage's settings and input files; skipped while unchanged and the outputs exist;
+  deleted before and written after the work), and they run when the splat is skipped or failed. The stereo
+  source is `depth.stereo = mvs | mvsanywhere | auto` (`stereo.py`; MVSAnywhere runs as two scripts, the second
+  in a configured interpreter; `auto` falls back to own MVS). Named setting sets (`presets.py`, `--preset`,
+  also in `scripts/experiment.py`); `round2` = the validated geometry switches. Defaults are not changed.
+- **Rationale and trade-offs:** judged on a live web app and on cloning the repository: one documented command
+  must give video to twin, navigation, POIs and the viewer bundle. The nav stages need only cameras, depth and
+  the scene frame, and cost minutes on the CPU, so a failed splat should not cost the web app's data. The
+  stage key uses file names, sizes and mtimes (cheap, follows links) rather than content; a touched input
+  redoes the stage, which is safe and slow only for `navmap` (minutes). `--preset` precedence is defaults <
+  `--config` < preset < `--set`. MVSAnywhere stays optional (non-commercial weights, own environment); the
+  unchanged default `depth.stereo = mvs` keeps old behaviour. The scripts `navmap.py`, `pois.py` and
+  `export_viewer_bundle.py` stay as thin entry points of the same functions (the bundle logic moved to
+  `viewer_export.export_bundle`).
+- **Affected components:** new `nav_stages.py`, `presets.py`, `stereo.py`; `pipeline.py`, `cli.py`, `config.py`
+  (`depth.stereo`, `depth.mvsanywhere_*`), `viewer_export.py`, `scripts/{export_viewer_bundle,experiment,
+  mvsanywhere_infer}.py` (infer: atomic per-image writes and skip of images already written),
+  `configs/default.toml`, `spacegen/README.md`, `spacegen/docs/ARCHITECTURE.md`, `docs/STATE.md`.
+- **Implementation steps:** stages and records -> presets -> stereo option -> twin validation -> docs.
+- **Completion criteria:** `tests/test_stages.py` passes; a twin of `vyas_room_r2` run from `navmap` to
+  `viewer_bundle` equals the scripts' outputs on the same inputs and a rerun skips the three stages;
+  MVSAnywhere stage wiring resumes after a kill. Not covered: sfm, depth and splat through the new
+  `run()`; flipping defaults to `round2` (after the last A/B).
+
 ## 13-11-26 18:58:00 IST — Viewer kit: POIs, search and routes as a drop-in module for the web viewer
 
 - **Status:** adopted on `r2/viewer-kit` (from `r2/integ`).
