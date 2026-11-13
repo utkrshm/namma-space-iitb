@@ -255,6 +255,19 @@ Record substantive decisions and their implementation steps here before executio
   the lower plane coverage (53–63% of wall pixels vs 67–77%) regularise less. Flat rms
   and normals are per-view measures and do not see offsets between views; a world-level
   flatness check is needed before judging. Handed to the surface-model package (WP3b).
+- **A/B 2 (13-11 18:05; `r2/ab2/`):** round-2 world planes on vyas_room: flat rms
+  0.94% → 0.87%, normals 8.9° → 8.4°, PSNR 23.27 → 22.96. new_home (base → fused
+  MVSAnywhere → + round-2 planes): PSNR 22.93 → 22.84 → 22.66; depth error 2.31% →
+  2.12% → 2.24%; flat rms 1.01% → 0.97% → 0.88%; normals 9.5° → 7.7° → 7.4°. Raw
+  MVSAnywhere at full weight (`mvsa_carve3`) had PSNR 23.32 but 25° normals: fusion
+  removes its ripple at ~0.5 dB.
+- **Probe study (WP3b, 3000 steps, m-block; `r2/wp3b/probe_table.md`):** the older arm
+  is flatter because its per-frame planes cover 84% of wall pixels (world planes: 52%),
+  not because of prior weights; the gain holds in world space (one plane per wall over
+  all views: −20%). The three surface terms (flatten 0.1, depth–normal 0.05, depth
+  spread 0.3) give world rms −13%, depth error −20%, PSNR −0.1 dB at 1.8–2.6× step
+  time, and remove wood-grain ridges on the door. Next: surface terms at 10k steps
+  (A/B 3), world planes with ≥ 80% coverage (WP3a round 3).
 - **Mirrors:** the scoreboard reference for vyas_room was rebuilt from the hand labels
   and the new detector's planes (`r2/refs2/`): the share of mirror pixels showing a room
   behind the glass is 0–2.4% in every arm; "nearer" pixels are a wardrobe in front.
