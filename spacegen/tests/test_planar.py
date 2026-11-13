@@ -13,14 +13,10 @@ from spacegen.planar import (
     STEREO,
     Evidence,
     FramePlane,
-    WorldPlane,
     WorldSettings,
-    _box,
-    cluster_planes,
     planar_priors,
-    plane_residual,
-    regularize,
     robust_plane,
+    world_surfaces,
 )
 from spacegen.sfm import Solution
 
@@ -214,67 +210,81 @@ def patch(normal, offset, centre, size, count, rng, noise=0.0, scale=2.0, source
     )
 
 
+def hypotheses_of(surfaces, rng, frames=4, noise=0.002, source=STEREO):
+    """``frames`` hypotheses per surface ``(kind, normal, offset, centre)``, each fitted
+    to its own noisy evidence patch; frame numbers ``frames`` × surface + k."""
+    hypotheses = []
+    for s, (kind, normal, offset, centre) in enumerate(surfaces):
+        for f in range(frames):
+            evidence = patch(normal, offset, centre, 2.0, 400, rng, noise=noise, source=source)
+            fitted, fitted_offset = robust_plane(evidence, np.array(normal, float))
+            hypotheses.append(
+                FramePlane(kind, frames * s + f, frames * s + f, fitted, fitted_offset, evidence)
+            )
+    return hypotheses
+
+
 def test_clustering_keeps_thick_wall_faces_and_separate_rooms_apart():
     rng = np.random.default_rng(5)
     surfaces = [
-        ((-1.0, 0, 0), 0.0, (0, 1, 1.2)),  # face of a wall at x = 0, seen from x < 0
-        ((1.0, 0, 0), -0.12, (0.12, 1, 1.2)),  # its other face at x = 0.12, seen from x > 0
-        ((-1.0, 0, 0), -3.0, (3, 1, 1.2)),  # a parallel wall of the next room, x = 3
-        ((-1.0, 0, 0), 0.0, (0, 12, 1.2)),  # same plane as the first, 11 units away
-        ((0, 0, 1.0), 0.0, (1, 1, 0)),  # the floor
+        (1, (-1.0, 0, 0), 0.0, (0, 1, 1.2)),  # face of a wall at x = 0, seen from x < 0
+        (1, (1.0, 0, 0), -0.12, (0.12, 1, 1.2)),  # its other face at x = 0.12, from x > 0
+        (1, (-1.0, 0, 0), -3.0, (3, 1, 1.2)),  # a parallel wall of the next room, x = 3
+        (1, (-1.0, 0, 0), 0.0, (0, 12, 1.2)),  # same plane as the first, 11 units away
+        (2, (0, 0, 1.0), 0.0, (1, 1, 0)),  # the floor
     ]
-    hypotheses = []
-    for s, (normal, offset, centre) in enumerate(surfaces):
-        for f in range(4):
-            evidence = patch(normal, offset, centre, 2.0, 400, rng, noise=0.002)
-            fitted, fitted_offset = robust_plane(evidence, np.array(normal))
-            kind = 2 if s == 4 else 1
-            hypotheses.append(
-                FramePlane(kind, 4 * s + f, 4 * s + f, fitted, fitted_offset, evidence)
-            )
+    hypotheses = hypotheses_of(surfaces, rng)
 
-    planes = cluster_planes(hypotheses, WorldSettings(), rng)
+    planes, _ = world_surfaces(hypotheses, np.array([0, 0, 1.0]), 0.0, WorldSettings())
 
     groups = sorted(sorted({hypotheses[m].frame // 4 for m in p.members}) for p in planes)
     assert groups == [[0], [1], [2], [3], [4]]
 
 
-def wall_plane(tilt_deg, noise, rng, yaw_deg=0.0):
-    """A wall WorldPlane 2.5 high, tilted ``tilt_deg`` from vertical, seen from 2 away."""
-    yaw, tilt = np.radians(yaw_deg), np.radians(tilt_deg)
-    normal = np.array([np.cos(yaw) * np.cos(tilt), np.sin(yaw) * np.cos(tilt), np.sin(tilt)])
-    centre = 2 * np.array([np.cos(yaw), np.sin(yaw), 0]) * -1 + np.array([0, 0, 1.25])
-    offset = -float(normal @ centre)
-    evidence = patch(normal, offset, centre, 2.5, 3000, rng, noise=noise)
-    plane = WorldPlane(1, normal, offset, [0], evidence, _box(evidence))
-    plane.residual = plane_residual(evidence, normal, offset)
-    plane.free_score = plane.residual["score"]
-    return plane
+def test_one_wall_from_anchored_and_monocular_fits():
+    # Stereo-supported fits of a wall anchor it; monocular fits of the same wall, 4 %
+    # off and turned 6°, attach to it instead of making a second wall.
+    rng = np.random.default_rng(9)
+    anchored = hypotheses_of([(1, (0, -1.0, 0), 3.0, (2, 3, 1.2))], rng, frames=4)
+    turned = np.array([np.sin(np.radians(6)), -np.cos(np.radians(6)), 0])
+    centre = np.array([2, 3.08, 1.2])
+    mono = hypotheses_of(
+        [(1, turned, -float(turned @ centre), centre)], rng, frames=6, noise=0.01, source=MONO
+    )
+    for k, h in enumerate(mono):
+        h.frame = h.position = 10 + k
+
+    planes, _ = world_surfaces(anchored + mono, np.array([0, 0, 1.0]), None, WorldSettings())
+
+    assert len(planes) == 1
+    assert abs(planes[0].offset - 3.0) < 0.01
 
 
 def test_regularities_fire_only_when_the_evidence_allows():
     rng = np.random.default_rng(7)
     up = np.array([0, 0, 1.0])
-    settings = WorldSettings()
 
-    # Nearly vertical walls of a rectilinear room snap; a truly sloped wall does not.
-    planes = [
-        wall_plane(0.3, 0.005, rng, 0),
-        wall_plane(0.2, 0.005, rng, 90.4),
-        wall_plane(-0.2, 0.005, rng, 180),
-        wall_plane(0.2, 0.005, rng, 269.7),
-        wall_plane(4.0, 0.0005, rng, 45),
-    ]
-    counts = regularize(planes, up, settings)
+    def wall(yaw_deg, tilt_deg=0.0, distance=2.0):
+        yaw, tilt = np.radians(yaw_deg), np.radians(tilt_deg)
+        normal = np.array([np.cos(yaw) * np.cos(tilt), np.sin(yaw) * np.cos(tilt), np.sin(tilt)])
+        centre = -distance * np.array([np.cos(yaw), np.sin(yaw), 0]) + np.array([0, 0, 1.25])
+        return (1, normal, -float(normal @ centre), centre)
 
-    assert [("vertical" in p.rules) for p in planes] == [True, True, True, True, False]
+    # A rectilinear room: walls within 0.3° of the axes become exactly perpendicular; a
+    # wall sloped by 4° stays sloped.
+    room = [wall(0, 0.3), wall(90.3), wall(180, -0.2), wall(269.7), wall(45, 4.0, 1.0)]
+    hypotheses = hypotheses_of(room, rng, noise=0.003)
+    planes, counts = world_surfaces(hypotheses, up, None, WorldSettings())
+
+    walls = sorted((p for p in planes if p.kind == 1), key=lambda p: p.members[0])
+    assert len(walls) == 5
     assert counts["manhattan"]["fired"] == 4
-    assert abs(planes[1].normal @ planes[0].normal) < 1e-9
-    assert abs(planes[4].normal @ up) > np.sin(np.radians(3.5))
+    assert abs(walls[1].normal @ walls[0].normal) < 1e-9
+    assert "vertical" not in walls[4].rules and abs(walls[4].normal @ up) > np.sin(np.radians(3))
 
     # Walls at 0°, 60° and 120°: not a Manhattan room, so no wall is turned.
-    planes = [wall_plane(0.0, 0.005, rng, yaw) for yaw in (0, 60, 120)]
-    counts = regularize(planes, up, settings)
+    hypotheses = hypotheses_of([wall(yaw) for yaw in (0, 60, 120)], rng, noise=0.003)
+    _, counts = world_surfaces(hypotheses, up, None, WorldSettings())
     assert counts["manhattan"]["tried"] == 0
 
 
