@@ -154,6 +154,12 @@ class SplatConfig:
     bilateral_grid: tuple[int, ...] = ()
     bilateral_lr: float = 2e-3
     bilateral_tv_weight: float = 10.0
+    # The grid trained as in gsplat's example (`splat.train.Corrections`): total variation
+    # over every training image's grid each step at ``bilateral_tv_weight`` (not scaled by
+    # appearance_regularization, no L2), the grid held constant over its cells (one
+    # affine map per image) until the first full-resolution step, then its rate warmed
+    # up from 1% over 1000 steps and decayed to 1% at the end. False: the earlier rule.
+    bilateral_gsplat: bool = False
     # Depth prior: L1 between rendered and fitted metric inverse depth (relative to the
     # image's median), or a Pearson correlation for images without a fit. The weight
     # decays exponentially from the first value to the second over the whole run; it
@@ -206,6 +212,40 @@ class SplatConfig:
     # Stretched one-axis splats streak in off-path views; flat discs are unaffected.
     needle_weight: float = 0.01
     needle_ratio: float = 4.0
+    # Surface model (`spacegen.splat.surface`); every term is off at weight 0. Starts and
+    # the ramp are shares of the run: a term is 0 before its start and reaches its weight
+    # ``surface_ramp`` later, so early optimisation is not frozen.
+    # Flat Gaussians: weight × mean(shortest axis / middle axis).
+    flatten_weight: float = 0.0
+    flatten_start: float = 0.1
+    # Rendered disc normal against the normal of the rendered depth (2DGS consistency).
+    depth_normal_weight: float = 0.0
+    depth_normal_start: float = 0.3
+    # Standard deviation of the centre depths along each ray, relative to depth (one
+    # surface per pixel instead of semi-transparent layers).
+    depth_spread_weight: float = 0.0
+    depth_spread_start: float = 0.1
+    surface_ramp: float = 0.1
+    # What the normal prior is compared with: "depth" (normals of the rendered depth, the
+    # earlier rule), "gaussian" (rendered disc normals, so the prior turns Gaussians) or
+    # "both" (half weight each).
+    normal_prior_target: str = "depth"
+    # The extra surface pass runs every ``surface_every`` steps; terms that need it are
+    # skipped on the other steps.
+    surface_every: int = 1
+    # Stereo and plane pixels keep the full depth prior weight (and planes their normal
+    # weight) for the whole run; only the rest of the prior decays.
+    constant_trusted_prior: bool = False
+    # Texture measured on relative contrast: the gradient of log(grey + 0.02), with scale
+    # ``textureless_relative_gradient`` (0.1 ≈ the absolute 0.05 at mid grey). Dark wood
+    # grain then counts as texture, not as a blank surface.
+    textureless_relative: bool = False
+    textureless_relative_gradient: float = 0.1
+    # Unit of ``scale_regularization``: "world" (SfM units, the earlier rule, 5× stronger
+    # on m-block, whose camera height is 8.13 units, than on vyas-room's 1.72) or
+    # "camera_height" (scales divided by the camera height above the floor; 0.017 there
+    # equals the world default 0.01 on vyas-room).
+    scale_regularization_unit: str = "world"
     # Planar reflections (`spacegen.splat.reflect`): mirrors and glass (and optionally the
     # floor) reflect a mirrored copy of the scene. ``reflect_lr`` is the learning rate of the
     # per-Gaussian strength logits and the per-plane Fresnel f0.

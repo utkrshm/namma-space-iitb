@@ -188,6 +188,19 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 
 ## Current Progress
 
+### WP3b surface model (`r2/surface`)
+
+- **Recorded `13-11-26 14:12:00 IST`:** `spacegen/src/spacegen/splat/surface.py` and
+  switches in `SplatConfig` (all off by default): flat Gaussians, disc normals and z²
+  rendered in one extra pass, depth–normal consistency, depth spread (relative standard
+  deviation), normal prior on disc normals, constant trusted prior, relative-contrast
+  texture weight, scale regularisation in camera heights, gsplat-style bilateral grid.
+  GPU tests on synthetic walls in `tests/test_surface.py`, `tests/test_bilateral.py`.
+  3000-step probes on room_m_block_v4 and a world-space flatness check in
+  `outputs/spacegen/r2/wp3b/` (`probe_table.md`, `door_normals.jpg`); recommended
+  combination flatten 0.1 + depth–normal 0.05 + depth spread 0.3. The 10k A/B on three
+  captures is not run yet.
+
 ### WP2 depth fusion (`r2/depth-fusion`)
 
 - **Recorded `12-11-26 18:37:32 IST`:** tilted monocular fits with rejection of
