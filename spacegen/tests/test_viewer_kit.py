@@ -645,3 +645,30 @@ def test_three_helpers_build_objects_and_markers_react(real_cache):
     assert markers["count"] > 10 and markers["visible"] >= 1
     assert markers["events"]["click"] == [markers["target"]]  # the dragged release is no click
     assert markers["events"]["hover"][:1] == [markers["target"]]
+
+
+TSC_CANDIDATES = [Path("/home/utkarsh/.hermes/hermes-agent/node_modules/.bin/tsc")]
+
+
+@needs_node
+def test_typescript_accepts_the_declared_api(tmp_path):
+    """`tsc --strict` compiles a file that uses the API the way the viewer would. The only
+    stand-in is a few lines declaring the `three` names the .d.ts mention (the viewer has
+    @types/three; it is not installed here)."""
+    tsc = next((p for p in TSC_CANDIDATES if p.exists()), None) or shutil.which("tsc")
+    if tsc is None:
+        pytest.skip("tsc is not installed")
+    stub = tmp_path / "three.d.ts"
+    stub.write_text(
+        'declare module "three" { export class Object3D { position: any; visible: boolean }'
+        " export class Sprite extends Object3D {} export class Texture {}"
+        " export class PerspectiveCamera extends Object3D { fov: number; aspect: number } }\n"
+    )
+    done = subprocess.run(
+        [str(tsc), "--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext",
+         "--moduleResolution", "bundler", "--lib", "ES2022,DOM",
+         str(Path(__file__).parent / "viewer_kit_types.ts"), str(stub)],
+        capture_output=True, text=True, check=False,
+        env={"PATH": f"{Path(NODE).parent}:/usr/bin:/bin"},
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
