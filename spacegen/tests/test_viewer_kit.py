@@ -559,3 +559,58 @@ def test_d_ts_files_list_every_export():
         assert set(info["exports"]) == values, name
         for cls, methods in info["classes"].items():
             assert set(methods) <= classes[cls], (name, cls, set(methods) - classes[cls])
+
+
+# ------------------------------------------------------------- viewer-space mapping (real)
+
+RUN_DIR = Path("/home/utkarsh/namma-space-iitb-vyas/outputs/spacegen/room_m_block_v4")
+WEB_VIEWER = Path("/home/utkarsh/namma-space-iitb-vyas/web-viewer")
+
+
+@needs_node
+def test_real_capture_floor_to_viewer_chain(real_cache, tmp_path):
+    """Splat cameras of room_m_block_v4: floor -> world -> viewer by the kit equals the
+    web viewer's own matrix; the cameras sit on the grid's path, 1.5 m high, 1 viewer unit."""
+    from spacegen.viewer_export import read_ply_plan_points
+
+    cameras_file, ply = RUN_DIR / "splat" / "cameras.json", RUN_DIR / "splat" / "scene.ply"
+    if not (cameras_file.exists() and ply.exists() and (RUN_DIR / "scene_frame.json").exists()):
+        pytest.skip("splat of room_m_block_v4 is not available")
+    grid, contract, _, _, _ = real_cache("room_m_block_v4")
+    cameras = json.loads(cameras_file.read_text())["cameras"]
+    frame = json.loads((RUN_DIR / "scene_frame.json").read_text())
+    xyz, opacity = read_ply_plan_points(ply)
+    matrix = viewer_from_world_builder(frame, xyz, opacity)
+    w2c = np.array([c["world_to_camera"] for c in cameras])
+    centres = -np.einsum("nji,nj->ni", w2c[:, :3, :3], w2c[:, :3, 3])
+    floor = np.array([grid.to_floor(c) for c in centres])
+    path = np.asarray(grid.camera_path_xy)
+    near = np.array([np.linalg.norm(path - f[:2], axis=1).min() for f in floor])
+    assert np.median(near) < 0.01 and near.max() < 0.05  # grid.json's transform places the cameras
+    assert np.median(floor[:, 2]) == pytest.approx(1.5, abs=0.05)  # about one phone height
+
+    bundle = build_bundle("room_m_block_v4", grid, contract, matrix.flatten().tolist(), "builder")
+    write_bundle(tmp_path, bundle)
+    got = run_node(
+        tmp_path, {"bundle": str(tmp_path / "nav_bundle.json"), "frames": floor.tolist()}
+    )
+    viewer = np.array([f["viewer"] for f in got["frames"]])
+    expected = centres @ matrix[:3, :3].T + matrix[:3, 3]
+    assert np.abs(viewer - expected).max() < 1e-9
+    assert np.median(viewer[:, 1]) == pytest.approx(1.0, abs=0.01)  # camera heights
+
+    if not (WEB_VIEWER / "tools" / "build_scene.py").exists():
+        return
+    import importlib
+    import sys
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(WEB_VIEWER))
+    try:
+        build = importlib.import_module("tools.build_scene")
+        points = build.read_splat_points(ply)
+        scene = {"scene_frame": "scene_frame.json"}
+        theirs = build.viewer_from_world(build.load_scene_frame(scene, RUN_DIR, [], points))
+    finally:
+        sys.path.remove(str(WEB_VIEWER))
+    assert np.abs(theirs - matrix).max() < 1e-9
