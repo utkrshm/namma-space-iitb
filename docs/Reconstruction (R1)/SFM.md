@@ -6,7 +6,7 @@ That is about 0.75 frames per second, with cameras good to about 4 px at 1080×1
 stage solves its own cameras for about 4 sharp frames per second at full resolution. It
 uses VGGT only as an independent check. The decision record is in
 [PLANS.md](PLANS.md); the contract is in `src/sfm/contracts.py` and
-[ARCHITECTURE.md](ARCHITECTURE.md#dense-full-resolution-sfm-srcsfm).
+[ARCHITECTURE.md](../ARCHITECTURE.md#dense-full-resolution-sfm-srcsfm).
 
 ## Setup
 

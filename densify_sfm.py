@@ -1,4 +1,4 @@
-"""Register extra video frames into a solved SfM model by PnP; see docs/SFM.md."""
+"""Register extra video frames into a solved SfM model by PnP; see docs/Reconstruction (R1)/SFM.md."""
 
 from src.sfm.densify import main
 

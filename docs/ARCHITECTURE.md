@@ -178,7 +178,7 @@ Conventions:
 - **Consumers:** the reconstruction stage reads `manifest.json`, `covisibility.json` and the frame folders through `load_result(output_dir)`. Model-specific preparation happens in that stage's adapters.
 
 Commands, Python usage, measurement semantics and current limitations are in
-[Running preprocessing](PREPROCESSING.md). The implemented core handles SDR clips;
+[Running preprocessing](<Reconstruction (R1)/PREPROCESSING.md>). The implemented core handles SDR clips;
 HDR is detected and requires an explicit SDR conversion before decoding. Revisit
 matching is optional and reports “not run” when its dependencies are absent.
 
@@ -207,7 +207,7 @@ VGGT and VGGT-Ω are examples shown in the diagram. The available predictions, a
 `predict()` and `unload()` methods. Each call jointly infers one image or an ordered
 sequence representing one scene on a CUDA GPU with sufficient memory. Both captures
 have run on the RTX A4000 machine; settings and limitations are recorded in
-[Project state](STATE.md). Torch, weights and Open3D are loaded lazily.
+[Project state](<Reconstruction (R1)/STATE.md>). Torch, weights and Open3D are loaded lazily.
 
 `load_preprocessed_frames()` consumes the frozen `load_result()` handoff, defaults
 to geometry frames, and orders views by clip then source PTS. Model-specific
@@ -228,7 +228,7 @@ arrays/provenance and a filtered RGB point cloud under
 `--no-view` supports headless GPU export; `--view existing.ply` and standalone
 `view_point_cloud.py PATH.ply` view saved geometry without model loading.
 Array shapes, preparation and commands are documented in
-[Running VGGT reconstruction](RECONSTRUCTION.md).
+[Running VGGT reconstruction](<Reconstruction (R1)/RECONSTRUCTION.md>).
 
 ### Optional floor-plane postprocessing
 
@@ -240,7 +240,7 @@ floor constraints assume one flat floor, interpolating plane estimates when the
 floor is unseen. This does not perform bundle adjustment, metric calibration or
 general multi-view registration. The original reconstruction remains in its original
 frame; aligned clouds, per-frame transforms and adjusted cameras are explicit
-separate artifacts. See [floor detection and alignment](RECONSTRUCTION.md#floor-detection-and-alignment).
+separate artifacts. See [floor detection and alignment](<Reconstruction (R1)/RECONSTRUCTION.md#floor-detection-and-alignment>).
 
 ### Overlapping high-resolution section alignment
 
@@ -269,7 +269,7 @@ of the saved PLY. Coorg execution writes exclusively under
 `outputs/coorg_bnb/section_alignment/`. Every source frame contributes observations
 from one owner section, selected by distance from section boundaries. No spatial
 observation fusion is performed. Original preprocessing and reconstruction artifacts
-remain separate. See [section alignment](RECONSTRUCTION.md#high-resolution-section-alignment).
+remain separate. See [section alignment](<Reconstruction (R1)/RECONSTRUCTION.md#high-resolution-section-alignment>).
 
 At this boundary, `X_global = s R X_section + t`, in arbitrary scene units.
 Camera centers receive the similarity; camera orientations receive only `R`, and
@@ -305,7 +305,7 @@ uses that saved evidence and corrections without rerunning matching. Implicit ca
 reuse rejects mismatched requested matcher settings; explicit track overrides are
 recorded in provenance. Real matching-control checks are available through
 `validate_refinement_matching.py`. Current execution outcomes and outstanding
-verification are tracked in [REFINEMENT.md](REFINEMENT.md).
+verification are tracked in [REFINEMENT.md](<Reconstruction (R1)/REFINEMENT.md>).
 ### Loop closure (`src/loop_closure/`)
 
 The loop-closure stage reads a finished `section_alignment/` directory **read-only** and
@@ -327,7 +327,7 @@ Every method exports `cameras.npz` (`frame_ids`, `owners`, `camera_to_world` 4×
 `depth_scale`, model-grid `intrinsics`) and a `point_cloud.npz|ply` in the section-export
 schema. A frame's points are `camera_to_world · (depth_scale · owner depth)`. All methods
 are compared on identical correspondences in `comparison.json`. See
-[LOOP_CLOSURE.md](LOOP_CLOSURE.md).
+[LOOP_CLOSURE.md](<Reconstruction (R1)/LOOP_CLOSURE.md>).
 
 ### Dense full-resolution SfM (`src/sfm/`)
 
@@ -365,7 +365,7 @@ Gaussian splatting represents the scene using 3D Gaussian primitives whose appea
 
 The follow-up adapters, checkpoint continuation and corrected navigation described
 in this subsection are historical local experiments, not committed implementation;
-see [source availability](STATE.md#historical-experiment-preservation).
+see [source availability](<Reconstruction (R1)/STATE.md#historical-experiment-preservation>).
 
 The authored implementation is `src/splatting`. Its handoff is a schema-1 JSON
 manifest referencing aligned RGB images, decoded camera-head intrinsics and
@@ -396,8 +396,8 @@ held-key time separately from render-frame deltas, preventing large idle/low-FPS
 jumps, with speed/reset controls. Geometry stays in its original coordinate frame.
 All execution targets the development server. Real CUDA tests, actual-capture runs,
 preview review and real Chrome keyboard navigation are verified as recorded in
-[STATE.md](STATE.md); held-out reconstruction artifacts remain. The exact schema, commands,
-configuration and verification procedure are in [SPLATTING.md](SPLATTING.md).
+[STATE.md](<Reconstruction (R1)/STATE.md>); held-out reconstruction artifacts remain. The exact schema, commands,
+configuration and verification procedure are in [SPLATTING.md](<Reconstruction (R1)/SPLATTING.md>).
 
 A second trainer, `src/splatting/sfm_training.py` (`train_sfm_splat.py`), consumes the
 `src/sfm` hand-off: undistorted PINHOLE images, COLMAP poses and sparse points. It seeds

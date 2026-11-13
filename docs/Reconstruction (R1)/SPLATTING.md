@@ -276,7 +276,7 @@ compiled its extension successfully with the settings above.
 
 The upstream geometric-refinement stage must produce a JSON scene manifest and
 its referenced files. The existing VGGT checkout is not invoked by this module.
-Copy [the example manifest](../configs/splatting_scene.example.json) into your
+Copy [the example manifest](../../configs/splatting_scene.example.json) into your
 refined output folder, replace its example frame identities/dimensions/references,
 and include your actual posed frames. Paths resolve relative to that manifest;
 absolute paths are also supported.
@@ -536,7 +536,7 @@ training run a reliable reconstruction.
 
 ### Configuration
 
-[The TOML configuration](../configs/gaussian_splatting.toml) has five sections:
+[The TOML configuration](../../configs/gaussian_splatting.toml) has five sections:
 
 | Section | Controls |
 | --- | --- |
