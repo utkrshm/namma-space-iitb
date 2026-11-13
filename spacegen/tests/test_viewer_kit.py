@@ -13,6 +13,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -672,3 +673,52 @@ def test_typescript_accepts_the_declared_api(tmp_path):
         env={"PATH": f"{Path(NODE).parent}:/usr/bin:/bin"},
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@needs_node
+def test_yaw_heading_conversion_and_start_yaw(synth, tmp_path):
+    """headingFromYaw / yawFromHeading are inverse and agree with the yaw a walk reports."""
+    script = tmp_path / "yaw.mjs"
+    script.write_text(
+        f"""import fs from 'node:fs';
+import {{createNavKit}} from '{KIT}/navkit.js';
+const kit = createNavKit(JSON.parse(fs.readFileSync('{synth[3]}', 'utf8')));
+const out = [];
+for (const yaw of [-3, -1.2, 0, 0.7, 2.9])
+  out.push([yaw, kit.yawFromHeading(kit.headingFromYaw(yaw))]);
+const r = kit.route([1, 1], [9, 3]);
+const walk = kit.walk(r, {{startYaw: 1.0}});
+const first = walk.at(0);
+console.log(JSON.stringify({{out, firstYaw: first.yaw, firstHeading: first.heading,
+  startYawHeading: kit.headingFromYaw(1.0)}}));
+"""
+    )
+    done = subprocess.run([NODE, str(script)], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    for yaw, back in got["out"]:
+        assert math.cos(back - yaw) == pytest.approx(1.0, abs=1e-9)
+    assert got["firstHeading"] == pytest.approx(got["startYawHeading"], abs=1e-9)
+    assert math.cos(got["firstYaw"] - 1.0) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_export_script_uses_the_viewers_meta_matrix(tmp_path):
+    """The script's command line, with a viewer meta.json: exact matrix, nav entry, thumbnails."""
+    nav, pois = real_paths("new_home_r2")
+    matrix = [0.5, 0, 0, 1, 0, 0, 0.5, 2, 0, -0.5, 0, 3, 0, 0, 0, 1]
+    meta = tmp_path / "meta.json"
+    meta.write_text(json.dumps({"id": "apartment-1", "viewer_from_world": matrix}))
+    script = Path(__file__).parent.parent / "scripts" / "export_viewer_bundle.py"
+    env = {"PYTHONPATH": str(script.parent.parent / "src"), "PATH": "/usr/bin:/bin"}
+    out = tmp_path / "scene"
+    done = subprocess.run(
+        [sys.executable, str(script), "apartment-1", "--nav", str(nav), "--pois", str(pois),
+         "--out", str(out), "--viewer-meta", str(meta), "--add-to-meta"],
+        capture_output=True, text=True, check=False, env=env,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    bundle = json.loads((out / "nav_bundle.json").read_text())
+    assert bundle["transforms"]["viewer_from_world"] == matrix
+    assert json.loads(meta.read_text())["nav"]["url"] == "nav_bundle.json"
+    assert len(list((out / "thumbs").glob("*.jpg"))) > 10
+    assert bundle["schema"] == "spacegen.nav_bundle" and bundle["version"] == 1
