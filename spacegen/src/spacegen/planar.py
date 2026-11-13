@@ -462,17 +462,6 @@ def plane_residual(evidence: Evidence, normal, offset, mono_weight: float = 0.05
     }
 
 
-def _subsample(evidence: Evidence, count: int, rng) -> Evidence:
-    if len(evidence.points) <= count:
-        return evidence
-    return evidence.take(rng.choice(len(evidence.points), count, replace=False))
-
-
-def _distance_rel(evidence: Evidence, normal, offset) -> float:
-    """Median relative distance of ``evidence`` from a plane."""
-    return float(np.median(np.abs(evidence.points @ normal + offset) / evidence.scale))
-
-
 def _box(evidence: Evidence) -> tuple:
     """``(low, high, scale)``: bounding box of 5–95 % of the points (world) and their
     median distance from the camera."""
@@ -480,211 +469,46 @@ def _box(evidence: Evidence) -> tuple:
     return low, high, float(np.median(evidence.scale))
 
 
-def _union(a: tuple, b: tuple) -> tuple:
-    return np.minimum(a[0], b[0]), np.maximum(a[1], b[1]), max(a[2], b[2])
-
-
-def _boxes_touch(a: tuple, b: tuple, margin: float) -> bool:
-    """Whether two boxes come within ``margin`` × the larger median distance."""
-    pad = margin * max(a[2], b[2])
-    return bool(np.all(a[0] - pad <= b[1]) and np.all(b[0] - pad <= a[1]))
-
-
 @dataclass
 class WorldSettings:
-    """Thresholds of the world-plane fit. Angles in degrees; ``*_rel`` are fractions of
-    the distance from the camera; ``margin`` is a fraction of the median distance."""
+    """Thresholds of the world-plane fit. Angles in degrees; ``*_noise`` and ``*_rel``
+    are fractions of the distance from the camera; ``margin`` is a fraction of the
+    median distance."""
 
-    angle_deg: float = 8.0  # same surface: normals within this
-    offset_rel: float = 0.02  # same surface: stereo and SfM points this close to the plane
-    mono_offset_rel: float = 0.05  # ... or, without them, monocular points this close
-    margin: float = 0.15  # same surface: extents this close
+    angle_deg: float = 8.0  # wall hypotheses within this of a direction take it
+    anchor_points: int = 30  # stereo + SfM points that make a hypothesis an anchor
+    trusted_noise: float = 0.015  # offset uncertainty of an anchored hypothesis
+    mono_noise: float = 0.03  # ... of a monocular-only one (its frame's scale error)
+    trusted_floor: float = 0.0075  # a group's uncertainty never drops below this
+    mono_floor: float = 0.02  # ... nor below this without an anchor (shared mono bias)
+    merge_sigmas: float = 2.5  # one surface: offsets within this many uncertainties
+    attach_rel: float = 0.12  # a weakly supported wall joins an overlapping strong one
+    attach_share: float = 0.2  # ... this close, when it has under this share of its support
+    margin: float = 0.15  # one surface: extents this close along the wall
     min_frames: int = 3  # planes seen in fewer frames are dropped
     mono_weight: float = 0.05  # monocular evidence when stereo and SfM suffice
-    snap_deg: float = 5.0  # regularities: level, vertical, Manhattan within this
-    snap_tolerance: float = 0.1  # ... kept when the robust residual grows by less than this
-    snap_floor: float = 0.001  # ... plus this (relative to depth)
-    level_rel: float = 0.02  # floors this close in height are one level
-    manhattan_share: float = 0.6  # wall support near the dominant axes needed for Manhattan
+    snap_deg: float = 5.0  # Manhattan: walls within this of the dominant axes
+    snap_tolerance: float = 0.1  # a regularity is kept when the robust residual grows
+    snap_floor: float = 0.001  # by less than this share plus this (relative to depth)
+    manhattan_share: float = 0.5  # anchored wall support near the axes needed for Manhattan
+    axis_deg: float = 15.0  # in a Manhattan room, walls within this of an axis take it
     kind_deg: float = 20.0  # hypotheses must face as their label says within this
     window: int = 10  # a frame's candidate planes: those seen within this many frames
     stereo_rel: float = 0.02  # a pixel's stereo depth must lie this close to its plane
     mono_rel: float = 0.04  # ... or its monocular depth, rescaled per frame and plane
     mono_scale_rel: float = 0.15  # larger per-frame rescaling: the plane is not in view
-    keep_stereo: float = 0.005  # keep stereo this close to the plane as the target
-
-
-def _split_sample(evidence: Evidence, count: int, rng) -> Evidence:
-    """Up to ``count`` trusted (stereo, SfM) and ``count`` monocular points."""
-    trusted = evidence.source != MONO
-    return Evidence.join(
-        [
-            _subsample(evidence.take(trusted), count, rng),
-            _subsample(evidence.take(~trusted), count, rng),
-        ]
-    )
-
-
-def _same_surface(evidence: Evidence, normal, offset, settings) -> float | None:
-    """Median relative distance of ``evidence`` from a plane, from its trusted points
-    when it has 30 of them (limit ``offset_rel``), else from its monocular points (limit
-    ``mono_offset_rel``: a frame's monocular depth is off by a few % as a whole); None
-    when that is beyond the limit."""
-    trusted = evidence.source != MONO
-    if trusted.sum() >= 30:
-        distance = _distance_rel(evidence.take(trusted), normal, offset)
-        return distance if distance <= settings.offset_rel else None
-    distance = _distance_rel(evidence, normal, offset)
-    return distance if distance <= settings.mono_offset_rel else None
-
-
-def cluster_planes(hypotheses: list[FramePlane], settings: WorldSettings, rng) -> list[WorldPlane]:
-    """Group the frames' hypotheses into one plane per surface (greedy assignment by
-    decreasing support, then twice: merging of compatible groups and reassignment of
-    every hypothesis to its best group) and fit each group robustly. Groups seen in fewer
-    than ``min_frames`` frames are dropped."""
-    cos_limit = np.cos(np.radians(settings.angle_deg))
-    samples = [_split_sample(h.evidence, 300, rng) for h in hypotheses]
-    boxes = [_box(h.evidence) for h in hypotheses]
-
-    def fits(plane: WorldPlane, index: int) -> float | None:
-        """Distance of hypothesis ``index`` from ``plane``; None when another surface."""
-        h = hypotheses[index]
-        if h.kind != plane.kind or h.normal @ plane.normal < cos_limit:
-            return None
-        if not _boxes_touch(boxes[index], plane.box, settings.margin):
-            return None
-        return _same_surface(samples[index], plane.normal, plane.offset, settings)
-
-    def best_plane(planes: list[WorldPlane], index: int) -> int | None:
-        scores = [(fits(p, index), k) for k, p in enumerate(planes)]
-        scores = [(s, k) for s, k in scores if s is not None]
-        return min(scores)[1] if scores else None
-
-    def single(index: int) -> WorldPlane:
-        h = hypotheses[index]
-        return WorldPlane(h.kind, h.normal.copy(), h.offset, [index], samples[index], boxes[index])
-
-    def refit(plane: WorldPlane) -> None:
-        plane.evidence = Evidence.join([samples[m] for m in plane.members])
-        plane.box = boxes[plane.members[0]]
-        for m in plane.members[1:]:
-            plane.box = _union(plane.box, boxes[m])
-        plane.normal, plane.offset = robust_plane(
-            Evidence.join([hypotheses[m].evidence for m in plane.members]),
-            plane.normal,
-            settings.mono_weight,
-            iterations=3,
-        )
-
-    def merge(planes: list[WorldPlane]) -> None:
-        merged = True
-        while merged:
-            merged = False
-            for a, b in itertools.combinations(range(len(planes)), 2):
-                pa, pb = planes[a], planes[b]
-                if pa.kind != pb.kind or pa.normal @ pb.normal < cos_limit:
-                    continue
-                if not _boxes_touch(pa.box, pb.box, settings.margin):
-                    continue
-                sa = _split_sample(pa.evidence, 600, rng)
-                sb = _split_sample(pb.evidence, 600, rng)
-                if (
-                    _same_surface(sa, pb.normal, pb.offset, settings) is not None
-                    and _same_surface(sb, pa.normal, pa.offset, settings) is not None
-                ):
-                    pa.members += pb.members
-                    refit(pa)
-                    del planes[b]
-                    merged = True
-                    break
-
-    # Greedy: strongest hypotheses first (most trusted points, then most points); a
-    # plane follows its members by least squares over their samples.
-    order = sorted(
-        range(len(hypotheses)),
-        key=lambda i: (
-            -int((hypotheses[i].evidence.source != MONO).sum()),
-            -len(hypotheses[i].evidence.points),
-        ),
-    )
-    planes: list[WorldPlane] = []
-    for index in order:
-        k = best_plane(planes, index)
-        if k is None:
-            planes.append(single(index))
-            continue
-        plane = planes[k]
-        plane.members.append(index)
-        plane.evidence = Evidence.join([plane.evidence, samples[index]])
-        plane.box = _union(plane.box, boxes[index])
-        plane.normal, plane.offset = _weighted_plane(
-            plane.evidence.points, _weights(plane.evidence, settings.mono_weight), plane.normal
-        )
-    for plane in planes:
-        refit(plane)
-
-    # Merge groups of one surface; reassign every hypothesis to the group that explains
-    # it best (undoes chaining through intermediate hypotheses).
-    for _ in range(2):
-        merge(planes)
-        groups: dict[int, list[int]] = {}
-        alone = []
-        for index in range(len(hypotheses)):
-            k = best_plane(planes, index)
-            if k is None:
-                alone.append(index)
-            else:
-                groups.setdefault(k, []).append(index)
-        kept = []
-        for k, members in sorted(groups.items()):
-            planes[k].members = members
-            refit(planes[k])
-            kept.append(planes[k])
-        planes = kept + [single(index) for index in alone]
-    merge(planes)
-
-    planes = [
-        p for p in planes if len({hypotheses[m].frame for m in p.members}) >= settings.min_frames
-    ]
-    for plane in planes:
-        plane.frames = len({hypotheses[m].frame for m in plane.members})
-        plane.evidence = Evidence.join([hypotheses[m].evidence for m in plane.members]).unique()
-        plane.normal, plane.offset = robust_plane(
-            plane.evidence, plane.normal, settings.mono_weight
-        )
-        plane.residual = plane_residual(
-            plane.evidence, plane.normal, plane.offset, settings.mono_weight
-        )
-        plane.free_score = plane.residual["score"]
-    return planes
-
-
-def estimate_up(planes: list[WorldPlane], camera_up: np.ndarray) -> np.ndarray:
-    """Up: the mean of floor normals and negated ceiling normals within 30° of the
-    cameras' mean up direction, weighted by their stereo and SfM support (by all their
-    support when none has any); that direction when there are none."""
-    candidates = []
-    for plane in planes:
-        if plane.kind == 1:
-            continue
-        normal = plane.normal if plane.kind == 2 else -plane.normal
-        if normal @ camera_up > np.cos(np.radians(30)):
-            source = plane.evidence.source
-            candidates.append((normal, int((source != MONO).sum()), len(source)))
-    if not candidates:
-        return camera_up / np.linalg.norm(camera_up)
-    column = 1 if sum(c[1] for c in candidates) > 0 else 2
-    total = sum(c[column] * c[0] for c in candidates)
-    return total / np.linalg.norm(total)
+    # Keep stereo this close to the plane as the target (0: off). Off by default: kept
+    # stereo values carry stereo noise into the normal target (new_home_r2: p90 16°
+    # against 0.02° without; cross-frame p90 0.45 % against 0.27 %).
+    keep_stereo: float = 0.0
 
 
 def hypothesis_up(hypotheses: list[FramePlane], fallback: np.ndarray) -> np.ndarray:
-    """Up from the frames' floor and (negated) ceiling hypotheses, by voting: each one's
-    normal is a candidate, and the candidate with most support within 15° wins (weights:
-    stereo and SfM points plus one). Then the weighted mean within 15° of it, and within
-    10° of that. Camera axes are no guide: a walking phone points every way.
-    ``fallback`` when there are no floor or ceiling hypotheses."""
+    """Up from the frames' floor and (negated) ceiling hypotheses, by voting (used only
+    without a scene frame): each one's normal is a candidate, and the candidate with
+    most support within 15° wins (weights: stereo and SfM points plus one). Then the
+    weighted mean within 15° of it, and within 10° of that. ``fallback`` when there are
+    no floor or ceiling hypotheses."""
     normals, weights = [], []
     for h in hypotheses:
         if h.kind != 1:
@@ -706,14 +530,13 @@ def plausible(hypotheses: list[FramePlane], up: np.ndarray, settings) -> list[Fr
     """Hypotheses whose normal fits their label: floors facing up and ceilings down within
     ``kind_deg``, walls within ``kind_deg`` of vertical. Monocular depth seen at a grazing
     angle bends, and a region can mix a wall with the floor below it."""
-    limit = np.cos(np.radians(settings.kind_deg))
     kept = []
     for h in hypotheses:
         along = h.normal @ up
         if h.kind == 1:
             ok = abs(along) < np.sin(np.radians(settings.kind_deg))
         else:
-            ok = (along if h.kind == 2 else -along) > limit
+            ok = (along if h.kind == 2 else -along) > np.cos(np.radians(settings.kind_deg))
         if ok:
             kept.append(h)
     return kept
@@ -723,121 +546,328 @@ def _allowed(free_score: float, settings: WorldSettings) -> float:
     return free_score * (1 + settings.snap_tolerance) + settings.snap_floor
 
 
-def _try_snap(plane: WorldPlane, normal: np.ndarray, settings: WorldSettings, name: str) -> bool:
-    """Hold ``plane``'s normal at ``normal`` (refitting the offset) when the robust
-    residual stays within the tolerance of the free fit's; returns whether it did."""
-    offset = robust_plane(plane.evidence, normal, settings.mono_weight, normal=normal)[1]
-    residual = plane_residual(plane.evidence, normal, offset, settings.mono_weight)
-    if residual["score"] > _allowed(plane.free_score, settings):
-        return False
-    plane.normal, plane.offset, plane.residual = normal, offset, residual
-    plane.rules.append(name)
-    return True
+def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
+    order = np.argsort(values)
+    cumulative = np.cumsum(weights[order])
+    return float(values[order][np.searchsorted(cumulative, cumulative[-1] / 2)])
 
 
-def regularize(planes: list[WorldPlane], up: np.ndarray, settings: WorldSettings) -> dict:
-    """Optional regularities (see the module docstring), each gated by the residual.
-    Returns per rule how many planes it was tried on and how many it changed."""
+def horizontal_basis(up: np.ndarray):
+    """Two horizontal unit axes ``(across, along)`` with ``across × along = up``."""
+    across = np.cross(up, [1.0, 0, 0] if abs(up[0]) < 0.9 else [0, 1.0, 0])
+    across /= np.linalg.norm(across)
+    return across, np.cross(up, across)
+
+
+@dataclass
+class _Item:
+    """A group of hypotheses of one direction: ``rho`` = normal · x on the plane,
+    ``sigma`` its uncertainty, ``low``/``high`` its extent along the wall (world units),
+    ``scale`` its median distance from the camera, ``anchored`` whether a member has
+    stereo or SfM support."""
+
+    members: list[int]
+    rho: float
+    sigma: float
+    low: float
+    high: float
+    scale: float
+    anchored: bool
+
+
+def _item(index: int, h: FramePlane, normal, along_axis, settings) -> _Item:
+    evidence = h.evidence
+    trusted = evidence.source != MONO
+    anchored = int(trusted.sum()) >= settings.anchor_points
+    chosen = evidence.take(trusted) if anchored else evidence
+    weights = 1 / np.maximum(chosen.scale, 1e-6) ** 2
+    rho = _weighted_median(chosen.points @ normal, weights)
+    scale = float(np.median(chosen.scale))
+    noise = settings.trusted_noise if anchored else settings.mono_noise
+    low, high = (0.0, 0.0)  # floors and ceilings: no extent test
+    if along_axis is not None:
+        low, high = np.percentile(evidence.points @ along_axis, [5, 95])
+    return _Item([index], rho, noise * scale, float(low), float(high), scale, anchored)
+
+
+def cluster_offsets(items: list[_Item], settings: WorldSettings) -> list[_Item]:
+    """Agglomerative clustering of parallel hypotheses by offset: the pair with the
+    smallest offset gap in units of their combined uncertainty merges first, while that
+    gap is below ``merge_sigmas`` and their extents along the wall touch. A merged
+    group's offset is the inverse-variance mean; its uncertainty shrinks with members but
+    not below ``trusted_floor`` (``mono_floor`` without an anchor: frames share part of
+    the monocular bias)."""
+    items = list(items)
+    while len(items) > 1:
+        rho = np.array([i.rho for i in items])
+        sigma = np.array([i.sigma for i in items])
+        low = np.array([i.low for i in items])
+        high = np.array([i.high for i in items])
+        scale = np.array([i.scale for i in items])
+        pad = settings.margin * np.maximum(scale[:, None], scale[None])
+        touch = (low[:, None] - pad <= high[None]) & (low[None] - pad <= high[:, None])
+        gap = np.abs(rho[:, None] - rho[None]) / np.hypot(sigma[:, None], sigma[None])
+        gap[~touch] = np.inf
+        np.fill_diagonal(gap, np.inf)
+        a, b = np.unravel_index(np.argmin(gap), gap.shape)
+        if gap[a, b] > settings.merge_sigmas:
+            break
+        first, second = items[a], items[b]
+        wa, wb = first.sigma**-2, second.sigma**-2
+        anchored = first.anchored or second.anchored
+        scale_ab = (first.scale * wa + second.scale * wb) / (wa + wb)
+        floor = (settings.trusted_floor if anchored else settings.mono_floor) * scale_ab
+        merged = _Item(
+            first.members + second.members,
+            (first.rho * wa + second.rho * wb) / (wa + wb),
+            max((wa + wb) ** -0.5, floor),
+            min(first.low, second.low),
+            max(first.high, second.high),
+            scale_ab,
+            anchored,
+        )
+        items = [i for k, i in enumerate(items) if k not in (a, b)] + [merged]
+    return items
+
+
+def wall_directions(walls: list[FramePlane], up: np.ndarray, settings: WorldSettings):
+    """A horizontal direction (angle in `horizontal_basis`) per wall hypothesis, and how
+    many walls the Manhattan rule was tried on. The dominant direction comes from the
+    anchored walls (all walls when fewer than three are anchored); when
+    ``manhattan_share`` of their support lies within ``snap_deg`` of its four axes, every
+    wall within ``axis_deg`` of an axis takes that axis (monocular wall directions scatter
+    by 10–15°; each wall group is gated against its own direction afterwards). The other
+    walls are grouped by angle (within ``angle_deg``, strongest first) and take their
+    group's mean."""
+    across, along = horizontal_basis(up)
+    angles = np.array([np.arctan2(h.normal @ along, h.normal @ across) for h in walls])
+    trusted = np.array([int((h.evidence.source != MONO).sum()) for h in walls], float)
+    anchored = trusted >= settings.anchor_points
+    # Square roots: one wall with dense stereo must not outvote all the others.
+    weights = (
+        np.where(anchored, np.sqrt(trusted), 0.0) if anchored.sum() >= 3 else np.ones(len(walls))
+    )
+    direction = np.full(len(walls), np.nan)
+    axes_tried = np.zeros(len(walls), bool)
+    if len(walls) == 0:
+        return direction, axes_tried
+    # Dominant direction by voting: each wall's angle (modulo 90°) is a candidate; the
+    # one with most support within snap_deg wins, then the mean of that support.
+    folded = np.exp(4j * angles)
+    near = np.abs(np.angle(folded[:, None] / folded[None])) / 4 < np.radians(settings.snap_deg)
+    best = int(np.argmax(near.astype(float) @ weights))
+    chosen = near[best]
+    dominant = np.angle((weights[chosen] * folded[chosen]).sum()) / 4
+    off = np.abs((angles - dominant + np.pi / 4) % (np.pi / 2) - np.pi / 4)
+    if weights[chosen].sum() >= settings.manhattan_share * weights.sum():
+        axis = dominant + np.round((angles - dominant) / (np.pi / 2)) * np.pi / 2
+        axes_tried = off < np.radians(settings.axis_deg)
+        direction[axes_tried] = axis[axes_tried]
+
+    # The rest: greedy grouping by angle, strongest first.
+    order = np.argsort(-(trusted + 1e-3 * np.arange(len(walls))[::-1]))
+    groups: list[list[int]] = []
+    for k in order:
+        if axes_tried[k]:
+            continue
+        for group in groups:
+            if abs(np.angle(np.exp(1j * (angles[k] - angles[group[0]])))) < np.radians(
+                settings.angle_deg
+            ):
+                group.append(k)
+                break
+        else:
+            groups.append([k])
+    for group in groups:
+        w = trusted[group] + 1
+        direction[group] = np.angle((w * np.exp(1j * angles[group])).sum())
+    return direction, axes_tried
+
+
+def _plane_from(members, hypotheses, kind, normal, settings) -> WorldPlane:
+    evidence = Evidence.join([hypotheses[m].evidence for m in members]).unique()
+    offset = robust_plane(evidence, normal, settings.mono_weight, normal=normal)[1]
+    plane = WorldPlane(kind, normal, offset, list(members), evidence)
+    plane.residual = plane_residual(evidence, normal, offset)
+    plane.frames = len({hypotheses[m].frame for m in members})
+    return plane
+
+
+def _gate(plane: WorldPlane, free_normal: np.ndarray, settings, rule: str) -> bool:
+    """Keep the regular normal when its robust residual is within the tolerance of the
+    fit with ``free_normal``; otherwise switch to that. Returns whether it was kept."""
+    free_offset = robust_plane(
+        plane.evidence, free_normal, settings.mono_weight, normal=free_normal
+    )[1]
+    free = plane_residual(plane.evidence, free_normal, free_offset)
+    plane.free_score = free["score"]
+    if plane.residual["score"] <= _allowed(free["score"], settings):
+        plane.rules.append(rule)
+        return True
+    plane.normal, plane.offset, plane.residual = free_normal, free_offset, free
+    return False
+
+
+def world_surfaces(
+    hypotheses: list[FramePlane],
+    up: np.ndarray,
+    floor_height: float | None,
+    settings: WorldSettings,
+):
+    """One plane per wall face, ceiling and floor level: ``(planes, counts)``.
+
+    - Floor: the scene frame's floor (``up · x = floor_height``); floor hypotheses whose
+      offset is within their uncertainty of it support it, the rest are dropped (counted;
+      bed and table tops the segmenter called floor). Without ``floor_height``, the
+      floor-hypothesis group with most support.
+    - Ceilings: level, clustered by height (`cluster_offsets`), each gated against its
+      free fit.
+    - Walls: a direction each (`wall_directions`), vertical by construction, clustered by
+      offset per direction and facing (the two faces of a wall face opposite ways),
+      refitted with the normal held; the Manhattan direction is then gated against the
+      group's own vertical direction, and vertical against the free fit.
+    """
     counts = {
-        rule: {"tried": 0, "fired": 0}
-        for rule in ("level", "one_level", "merge", "vertical", "manhattan")
+        rule: {"tried": 0, "fired": 0} for rule in ("one_floor", "level", "vertical", "manhattan")
     }
-    near = np.sin(np.radians(settings.snap_deg))
+    planes: list[WorldPlane] = []
 
-    # Near-duplicates of one surface that clustering kept apart (each side's monocular
-    # offset just over the limit): one plane when their joint fit is as good.
+    # Floor and ceilings: offsets along up.
+    for kind, normal in ((2, up), (3, -up)):
+        members = [k for k, h in enumerate(hypotheses) if h.kind == kind]
+        items = [_item(k, hypotheses[k], normal, None, settings) for k in members]
+        if kind == 2 and floor_height is not None and items:
+            on = [
+                i
+                for i in items
+                if abs(i.rho - floor_height)
+                <= settings.merge_sigmas * np.hypot(i.sigma, settings.trusted_floor * i.scale)
+            ]
+            counts["one_floor"] = {"tried": len(items), "fired": len(on)}
+            if on:
+                plane = _plane_from(
+                    [m for i in on for m in i.members], hypotheses, 2, up.copy(), settings
+                )
+                plane.offset = -float(floor_height)
+                plane.residual = plane_residual(plane.evidence, up, plane.offset)
+                plane.rules.append("scene_floor")
+                planes.append(plane)
+            continue
+        groups = cluster_offsets(items, settings)
+        groups = [
+            g
+            for g in groups
+            if len({hypotheses[m].frame for m in g.members}) >= settings.min_frames
+        ]
+        if kind == 2 and groups:
+            groups = [max(groups, key=lambda g: g.sigma**-2)]
+        for group in groups:
+            plane = _plane_from(group.members, hypotheses, kind, normal.copy(), settings)
+            counts["level"]["tried"] += 1
+            free = robust_plane(plane.evidence, normal, settings.mono_weight)[0]
+            counts["level"]["fired"] += _gate(plane, free, settings, "level")
+            planes.append(plane)
+
+    # Walls.
+    walls = [k for k, h in enumerate(hypotheses) if h.kind == 1]
+    direction, on_axis = wall_directions([hypotheses[k] for k in walls], up, settings)
+    across, along = horizontal_basis(up)
+    keys = np.round(np.degrees(direction), 3)
+    grouped = []  # (plane, free normal, free vertical normal, on a Manhattan axis)
+    for key in np.unique(keys):
+        chosen = [walls[k] for k in np.flatnonzero(keys == key)]
+        angle = np.radians(key)
+        normal = np.cos(angle) * across + np.sin(angle) * along
+        wall_axis = np.cross(up, normal)
+        items = [_item(k, hypotheses[k], normal, wall_axis, settings) for k in chosen]
+        snapped = bool(on_axis[np.flatnonzero(keys == key)[0]])
+        for group in cluster_offsets(items, settings):
+            if len({hypotheses[m].frame for m in group.members}) < settings.min_frames:
+                continue
+            plane = _plane_from(group.members, hypotheses, 1, normal.copy(), settings)
+            free = robust_plane(plane.evidence, normal, settings.mono_weight)[0]
+            vertical = free - (free @ up) * up
+            grouped.append((plane, free, vertical / np.linalg.norm(vertical), snapped))
+
+    # The Manhattan axes again, now from the groups' own fitted directions (weights:
+    # stereo and SfM support), so that the axes are not tilted by single-frame fits.
+    snapped_groups = [g for g in grouped if g[3]]
+    if snapped_groups:
+        angles = np.array([np.arctan2(v @ along, v @ across) for _, _, v, _ in snapped_groups])
+        weights = np.array(
+            [1 + int((p.evidence.source != MONO).sum()) for p, _, _, _ in snapped_groups], float
+        )
+        dominant = np.angle((np.sqrt(weights) * np.exp(4j * angles)).sum()) / 4
+        for (plane, _, _, _), angle in zip(snapped_groups, angles, strict=True):
+            axis = dominant + np.round((angle - dominant) / (np.pi / 2)) * np.pi / 2
+            normal = np.cos(axis) * across + np.sin(axis) * along
+            refit = _plane_from(plane.members, hypotheses, 1, normal, settings)
+            plane.normal, plane.offset, plane.residual = normal, refit.offset, refit.residual
+    for plane, free, vertical, snapped in grouped:
+        if snapped:
+            counts["manhattan"]["tried"] += 1
+            counts["manhattan"]["fired"] += _gate(plane, vertical, settings, "manhattan")
+        counts["vertical"]["tried"] += 1
+        counts["vertical"]["fired"] += _gate(plane, free, settings, "vertical")
+        planes.append(plane)
+
+    counts["merge"] = merge_duplicates(planes, settings)
+    for k, plane in enumerate(planes):
+        plane.id = k
+    return planes, counts
+
+
+def merge_duplicates(planes: list[WorldPlane], settings: WorldSettings) -> dict:
+    """Join planes of one kind that face the same way within ``snap_deg``, whose extents
+    touch and whose offsets differ by less than ``merge_sigmas`` × ``mono_floor`` of the
+    distance, when one plane through both (normal of the better-supported one, offset
+    refitted) fits within the tolerance of the worse part alone: groups that a gate
+    turned a little apart, or whose offsets just missed. Returns tried / fired counts."""
+    counts = {"tried": 0, "fired": 0}
+    for plane in planes:
+        plane.box = _box(plane.evidence)
+    refused: set = set()
     merged = True
     while merged:
         merged = False
-        for a, b in itertools.combinations(planes, 2):
-            if a.kind != b.kind or a.normal @ b.normal < np.cos(np.radians(settings.snap_deg)):
+        order = sorted(planes, key=lambda p: -int((p.evidence.source != MONO).sum()))
+        for a, b in itertools.combinations(order, 2):
+            if (id(a), id(b)) in refused or a.kind != b.kind:
                 continue
-            if not _boxes_touch(a.box, b.box, settings.margin):
+            if a.normal @ b.normal < np.cos(np.radians(settings.snap_deg)):
                 continue
-            scale = float(np.median(np.r_[a.evidence.scale, b.evidence.scale]))
-            if abs(a.offset - b.offset) > settings.mono_offset_rel * scale:
+            # A plane with under ``attach_share`` of the other's stereo and SfM points
+            # attaches to it when they overlap within ``attach_rel`` (its offset is
+            # mostly a monocular guess); two planes of similar support need
+            # ``merge_sigmas`` × ``mono_floor`` and touching extents.
+            support = sorted(int((p.evidence.source != MONO).sum()) for p in (a, b))
+            attach = support[0] < settings.attach_share * support[1]
+            pad = 0.0 if attach else settings.margin * max(a.box[2], b.box[2])
+            if not (np.all(a.box[0] - pad <= b.box[1]) and np.all(b.box[0] - pad <= a.box[1])):
                 continue
-            counts["merge"]["tried"] += 1
+            scale = max(a.box[2], b.box[2])
+            gap = abs(a.offset - b.offset + (b.normal - a.normal) @ b.evidence.points.mean(0))
+            limit = settings.attach_rel if attach else settings.merge_sigmas * settings.mono_floor
+            if gap > limit * scale:
+                continue
+            counts["tried"] += 1
             joined = Evidence.join([a.evidence, b.evidence])
-            normal, offset = robust_plane(joined, a.normal, settings.mono_weight)
-            residual = plane_residual(joined, normal, offset, settings.mono_weight)
-            if residual["score"] > _allowed(max(a.free_score, b.free_score), settings):
+            offset = robust_plane(joined, a.normal, settings.mono_weight, normal=a.normal)[1]
+            residual = plane_residual(joined, a.normal, offset)
+            if residual["score"] > _allowed(
+                max(a.residual["score"], b.residual["score"]), settings
+            ):
+                refused.add((id(a), id(b)))
                 continue
-            counts["merge"]["fired"] += 1
-            a.normal, a.offset, a.evidence, a.residual = normal, offset, joined, residual
-            a.members += b.members
+            counts["fired"] += 1
+            a.offset, a.evidence, a.residual = offset, joined, residual
+            a.members = a.members + b.members
             a.frames += b.frames
-            a.box = _union(a.box, b.box)
-            a.free_score = residual["score"]
+            a.box = _box(joined)
             a.rules = sorted(set(a.rules) | {"merge"})
             planes.remove(b)
             merged = True
             break
-
-    # Floors and ceilings level.
-    for plane in planes:
-        if plane.kind == 1:
-            continue
-        target = up if plane.kind == 2 else -up
-        if np.linalg.norm(np.cross(plane.normal, target)) < near and plane.normal @ target > 0:
-            counts["level"]["tried"] += 1
-            counts["level"]["fired"] += _try_snap(plane, target.copy(), settings, "level")
-
-    # Level floors (and ceilings) at one height are one plane.
-    for kind in (2, 3):
-        level = [p for p in planes if p.kind == kind and "level" in p.rules]
-        level.sort(key=lambda p: -len(p.evidence.points))
-        while level:
-            first = level.pop(0)
-            scale = float(np.median(first.evidence.scale))
-            same = [p for p in level if abs(p.offset - first.offset) < settings.level_rel * scale]
-            if not same:
-                continue
-            counts["one_level"]["tried"] += 1
-            joined = Evidence.join([first.evidence, *[p.evidence for p in same]])
-            offset = robust_plane(joined, first.normal, settings.mono_weight, normal=first.normal)[
-                1
-            ]
-            residual = plane_residual(joined, first.normal, offset, settings.mono_weight)
-            before = max(first.free_score, *[p.free_score for p in same])
-            if residual["score"] > _allowed(before, settings):
-                continue
-            counts["one_level"]["fired"] += 1
-            first.evidence, first.offset, first.residual = joined, offset, residual
-            for p in same:
-                first.members += p.members
-                planes.remove(p)
-                level.remove(p)
-            first.rules.append("one_level")
-
-    # Walls vertical.
-    walls = [p for p in planes if p.kind == 1]
-    for plane in walls:
-        if abs(plane.normal @ up) < near:
-            counts["vertical"]["tried"] += 1
-            level_normal = plane.normal - (plane.normal @ up) * up
-            level_normal /= np.linalg.norm(level_normal)
-            counts["vertical"]["fired"] += _try_snap(plane, level_normal, settings, "vertical")
-
-    # Manhattan: vertical walls near the dominant direction (or 90° from it).
-    vertical = [p for p in walls if "vertical" in p.rules]
-    if vertical:
-        across = np.cross(up, [1.0, 0, 0] if abs(up[0]) < 0.9 else [0, 1.0, 0])
-        across /= np.linalg.norm(across)
-        along = np.cross(up, across)
-        angles = np.array([np.arctan2(p.normal @ along, p.normal @ across) for p in vertical])
-        support = np.array([len(p.evidence.points) for p in vertical], float)
-        dominant = np.angle((support * np.exp(4j * angles)).sum()) / 4
-        off = np.abs((angles - dominant + np.pi / 4) % (np.pi / 2) - np.pi / 4)
-        close = off < np.radians(settings.snap_deg)
-        if support[close].sum() >= settings.manhattan_share * support.sum():
-            for plane, angle, is_close in zip(vertical, angles, close, strict=True):
-                if not is_close:
-                    continue
-                counts["manhattan"]["tried"] += 1
-                snapped = dominant + np.round((angle - dominant) / (np.pi / 2)) * np.pi / 2
-                normal = np.cos(snapped) * across + np.sin(snapped) * along
-                counts["manhattan"]["fired"] += _try_snap(plane, normal, settings, "manhattan")
     return counts
 
 
@@ -852,37 +882,45 @@ def plane_basis(plane: WorldPlane, up: np.ndarray):
 
 
 class Extent:
-    """Where a plane was observed: the convex hull of its evidence (points within
-    ``offset_rel`` of it) in its in-plane coordinates, grown by ``margin`` × the
-    median distance from the camera, rasterised for fast lookups."""
+    """Where a plane was observed: the cells of its in-plane grid that hold evidence
+    within 3 % of it, closed over gaps of ``margin`` / 2 × the median distance from the
+    camera (sparse sampling) and grown by a tenth of that, for fast lookups. A wall
+    therefore ends where its evidence ends instead of running on to the convex hull."""
 
-    def __init__(self, plane: WorldPlane, up: np.ndarray, settings: WorldSettings, cells=256):
+    def __init__(self, plane: WorldPlane, up: np.ndarray, settings: WorldSettings, cells=192):
         from scipy.spatial import ConvexHull
 
         self.u, self.v = plane_basis(plane, up)
         evidence = plane.evidence
         near = np.abs(evidence.points @ plane.normal + plane.offset) / evidence.scale
-        points = evidence.points[near < settings.offset_rel]
+        points = evidence.points[near < 0.03]
         if len(points) < 3:
             points = evidence.points
         coordinates = np.stack((points @ self.u, points @ self.v), 1)
-        try:
-            hull = coordinates[ConvexHull(coordinates).vertices]
-        except Exception:  # degenerate (collinear) evidence
-            hull = coordinates[[0, -1]]
-        self.hull = hull
         self.origin = -plane.offset * plane.normal
-        pad = settings.margin * float(np.median(evidence.scale))
-        self.low = hull.min(0) - pad
-        self.cell = float((hull.max(0) + pad - self.low).max()) / cells
-        size = np.ceil((hull.max(0) + pad - self.low) / self.cell).astype(int) + 1
+        scale = float(np.median(evidence.scale))
+        low, high = np.percentile(coordinates, [1, 99], axis=0)
+        keep = np.all((coordinates >= low) & (coordinates <= high), axis=1)
+        coordinates = coordinates[keep] if keep.sum() >= 3 else coordinates
+        self.coordinates = coordinates
+        pad = 0.1 * settings.margin * scale
+        self.low = coordinates.min(0) - pad
+        self.cell = max(float((coordinates.max(0) + pad - self.low).max()) / cells, 1e-6)
+        size = np.ceil((coordinates.max(0) + pad - self.low) / self.cell).astype(int) + 1
         mask = np.zeros((size[1], size[0]), np.uint8)
-        corners = np.round((hull - self.low) / self.cell).astype(np.int32)
-        cv2.fillConvexPoly(mask, corners, 1)
-        radius = max(1, round(pad / self.cell))
+        index = np.floor((coordinates - self.low) / self.cell).astype(int)
+        mask[index[:, 1], index[:, 0]] = 1
+        gap = max(1, round(settings.margin / 2 * scale / self.cell))
+        disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * gap + 1,) * 2)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, disc)
+        grow = max(1, round(pad / self.cell))
         self.mask = cv2.dilate(
-            mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
+            mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1,) * 2)
         )
+        try:
+            self.hull = coordinates[ConvexHull(coordinates).vertices]
+        except Exception:  # degenerate (collinear) evidence
+            self.hull = coordinates[[0, -1]]
 
     def contains(self, points: np.ndarray) -> np.ndarray:
         cells = np.floor((np.stack((points @ self.u, points @ self.v), -1) - self.low) / self.cell)
@@ -895,8 +933,18 @@ class Extent:
         return found
 
     def polygon(self) -> np.ndarray:
-        """The hull's corners as world points [K,3] (on the plane)."""
+        """The convex hull of the evidence as world points [K,3] (on the plane)."""
         return self.origin + self.hull[:, :1] * self.u + self.hull[:, 1:] * self.v
+
+    def share(self) -> float:
+        """Share of the polygon's area that holds evidence (1: no gaps)."""
+        filled = cv2.erode(self.mask, np.ones((3, 3), np.uint8)).sum() * self.cell**2
+        from scipy.spatial import ConvexHull
+
+        try:
+            return float(min(1.0, filled / ConvexHull(self.coordinates).volume))
+        except Exception:
+            return 1.0
 
 
 def render_target(
@@ -1056,8 +1104,11 @@ def world_planes(
     settings: WorldSettings,
     log=print,
     threshold: float = 0.015,
+    frame=None,
 ):
-    """Fit the world planes of a capture: ``(planes, up, counts, hypotheses)``."""
+    """Fit the world planes of a capture: ``(planes, up, counts, hypotheses, usable)``.
+    ``frame`` (`spacegen.scene_frame.SceneFrame`) gives up and the floor; without it, up
+    is voted from the floor and ceiling hypotheses."""
     depth_dir = Path(depth_dir)
     fits = json.loads((depth_dir / "alignment.json").read_text())
     scales_path = depth_dir / "metric" / "scale.json"
@@ -1088,15 +1139,14 @@ def world_planes(
             hypotheses.append(FramePlane(code, index, position, normal, offset, evidence))
     log(f"planar: {len(hypotheses)} plane hypotheses in {len(usable)} frames")
 
-    camera_up = -np.mean([solution.cameras[i].camera_to_world[:3, 1] for i in usable], axis=0)
-    first_up = hypothesis_up(hypotheses, camera_up)
-    hypotheses = plausible(hypotheses, first_up, settings)
-    log(f"planar: {len(hypotheses)} hypotheses facing the right way")
-    planes = cluster_planes(hypotheses, settings, rng)
-    up = estimate_up(planes, first_up)
-    counts = regularize(planes, up, settings)
-    for k, plane in enumerate(planes):
-        plane.id = k
+    if frame is not None:
+        up, floor_height = frame.up, float(frame.up @ frame.origin)
+    else:
+        camera_up = -np.mean([solution.cameras[i].camera_to_world[:3, 1] for i in usable], 0)
+        up, floor_height = hypothesis_up(hypotheses, camera_up), None
+    hypotheses = plausible(hypotheses, up, settings)
+    log(f"planar: {len(hypotheses)} hypotheses facing as labelled")
+    planes, counts = world_surfaces(hypotheses, up, floor_height, settings)
     return planes, up, counts, hypotheses, usable
 
 
@@ -1166,11 +1216,13 @@ def planar_priors(
     min_share: float = 0.01,
     threshold: float = 0.015,
     min_inlier_share: float = 0.6,
+    frame=None,
 ) -> dict:
     """Write ``planar/`` (see the module docstring); ``output`` and ``labels_dir``
     default to ``<depth_dir>/planar`` and ``<depth_dir>/planar_labels``. In frame mode,
     frames that already have their file are kept, so re-sliced extra frames added later
-    get theirs; world mode refits all frames whenever one is missing."""
+    get theirs; world mode refits all frames whenever one is missing. ``frame``
+    (`spacegen.scene_frame.SceneFrame`) gives world mode its up and floor."""
     depth_dir = Path(depth_dir)
     output = Path(output) if output is not None else depth_dir / "planar"
     labels_dir = Path(labels_dir) if labels_dir is not None else depth_dir / "planar_labels"
@@ -1186,11 +1238,18 @@ def planar_priors(
     key = {"mode": mode, "threshold": threshold}
     if world:
         key["settings"] = settings.__dict__
+        if frame is not None:
+            key["frame"] = {
+                "up": np.round(frame.up, 5).tolist(),
+                "floor": round(float(frame.up @ frame.origin), 5),
+            }
     if summary_path.exists():
         previous = json.loads(summary_path.read_text())
         previous_key = {"mode": previous.get("mode", "frame"), "threshold": previous["threshold"]}
         if world and "settings" in previous:
             previous_key["settings"] = previous["settings"]
+        if world and "frame" in previous:
+            previous_key["frame"] = previous["frame"]
         if previous_key != key:
             log(f"planar: {output} holds {previous_key['mode']}-mode targets; rewriting")
             shutil.rmtree(output)
@@ -1215,7 +1274,7 @@ def planar_priors(
     output.mkdir(parents=True, exist_ok=True)
     if world:
         summary = _write_world(
-            solution, train, depth_dir, labels_dir, output, settings, log, threshold
+            solution, train, depth_dir, labels_dir, output, settings, log, threshold, frame
         )
     else:
         summary = _write_frames(
@@ -1263,9 +1322,9 @@ def _write_frames(solution, todo, depth_dir, labels_dir, output, threshold, min_
     return {"frames": len(shares), "planar_share_mean": float(np.mean(shares)) if shares else 0.0}
 
 
-def _write_world(solution, train, depth_dir, labels_dir, output, settings, log, threshold):
+def _write_world(solution, train, depth_dir, labels_dir, output, settings, log, threshold, frame):
     planes, up, counts, hypotheses, usable = world_planes(
-        solution, train, depth_dir, labels_dir, settings, log, threshold
+        solution, train, depth_dir, labels_dir, settings, log, threshold, frame
     )
     extents = [Extent(p, up, settings) for p in planes]
     shares, refused, labelled = [], 0, 0

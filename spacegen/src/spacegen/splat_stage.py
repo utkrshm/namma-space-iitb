@@ -57,6 +57,11 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
     if config.splat.planar_prior and depth_dir is not None and not finished:
         from .planar import WorldSettings, planar_priors
 
+        frame = None
+        if config.splat.planar_world:
+            from .scene_frame import run_frame
+
+            frame = run_frame(Path(depth_dir).parent, solution.cameras)
         planar_priors(
             solution,
             train,
@@ -65,6 +70,7 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
             log,
             world=config.splat.planar_world,
             settings=WorldSettings(keep_stereo=config.splat.planar_keep_stereo),
+            frame=frame,
         )
     transients = config.splat.transient_views > 0 and depth_dir is not None and not finished
     if transients:

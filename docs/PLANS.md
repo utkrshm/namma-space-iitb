@@ -94,6 +94,16 @@ Record substantive decisions and their implementation steps here before executio
 - **Completion criteria:** synthetic regression tests per observed failure; on the hand
   labels of vyas_room, new_home, m-block (and coorg), zero wrong opaque planes with both
   depth sources.
+## 13-11-26 10:00:00 IST — spacegen WP3a round 2: one plane per wall face
+
+- **Status:** implemented (same switch, `splat.planar_world`).
+- **Decision:** walls clustered in (direction, offset) instead of by pairwise plane
+  tests: Manhattan axes from anchored fits, offsets merged within their measurement
+  noise, weak walls attach to strong overlapping ones, regularities gated against free
+  fits; floor and up from the scene frame; extents from evidence occupancy.
+- **Rationale:** round 1 left each wall as 2–4 planes a few degrees apart (seams inside
+  walls, p90 cross-frame disagreement unchanged at ~6 %).
+
 ## 12-11-26 13:30:00 IST — spacegen WP3a: world-space wall, floor and ceiling planes
 
 - **Status:** implemented behind `splat.planar_world` (default true, used only with
