@@ -75,6 +75,39 @@ These are also in `spacegen/contracts.py`.
 | fill | `fill.py`, `support.py`, `scene_frame.py` | `splat/`, `sfm/` | `fill/scene.ply` adds `filled` (u1) and `support_0/1` (u32) properties. `fill.json` gives probes, hole shares before and after, generated share, and held-out scores after filling. |
 | tour | `tour.py` | `fill/` or `splat/`, `scene_frame.json` | `tour.mp4` (H.264 yuv420p, `tour.width` × `tour.height`) and `tour.json` (sections; per section, the mean shares of unrendered (alpha < 0.5), unmeasured and near-camera pixels). Look-arounds sweep only the yaw range filmed by capture cameras within `tour.look_radius` of the standing point, at their median tilt; every 5° view is checked first (`tour.max_unmeasured`, `tour.max_unrendered`, and a median depth of at least `tour.min_view_depth` camera heights, so no close-up of a wall or shelf) and only the longest passing arc is shown; up to `tour.look_candidates` standing points (≥ 0.25 camera heights apart) are tried, else the area is skipped (`skipped` in `tour.json` lists each candidate's passing sweep and median shares). The overview (and the demo's build-up) is framed on what the cutaway keeps (`framing_distance`: 98% of its opaque Gaussians inside the frame from every orbit angle). The walkthrough (and the demo's highlight clips) follow `WalkPath`: walking pace, slowed to `max_turn_deg_per_s` where the capture turned on the spot, tilt at most 35° down, without a start or end looking more than 45° down. The walkthrough also leaves out a close-up at either end (`walk_span`: views nearer than `min_view_depth` or more than `walk_end_max_unmeasured` unmeasured, within the first and last quarter; `start_seconds`/`end_seconds` in `tour.json`). The overview keeps what lies under the floor (a glossy floor is half-transparent over a mirrored room). Look-arounds, the walkthrough and the demo's clips render with the capture's own exposure near each view (`exposure.CaptureExposure`): the training colour maps from `splat/checkpoint.pt`, blended by camera distance (`exposure_radius`, camera heights) and direction (`exposure_cone_deg`), smoothed over 0.25 s, and the identity map far from every capture camera. |
 | demo | `demo.py` | as tour | `demo.mp4`: a top-down build-up in which each Gaussian appears at the first capture camera that sees it, with the path and current frustum drawn, then the highlight clips with the best min-over-clip score over 7 moments (sharpness × rendered⁴ × measured²). Generated Gaussians are left out of the build-up. `demo.turns` adds 360° turns for a filled model. `demo.json` lists the clips (`start_seconds` along the `WalkPath`) and scores. |
+| pois | `pois.py`, `pois_rooms.py`, `pois_search.py`, `pois_export.py` | run folder (`sfm/`, `frames/`, `depth/`), `nav/` grid, optional `pois_manual.json` | `<out>/pois/pois.json` (contract below), `rooms.png`, `thumbs/<id>.jpg`, `search_demo.json`, `seg/` (label cache) and `<out>/nav_demo.html`. |
+
+## Points of interest, rooms and search (`pois`)
+
+CPU after the labels exist; labels come from the ADE20K segmenter (`segment_labels`, GPU, cached
+as `<out>/pois/seg/<stem>.png` = class id + 1 on the depth grid). Everything is in the
+navigation grid's floor frame (x, y metres on the floor, y up, z up, floor z = 0); world
+coordinates are given next to it for the splat viewer.
+
+- **Objects.** Labelled pixels lifted with the fused / MVSAnywhere depth (confident, off depth
+  edges, not behind mirror or glass planes) → 8 cm voxels per class → connected clusters seen in
+  `min_frames` frames from camera positions at least 0.3 m apart, with a class-plausible size.
+  The ADE20K classes that become POIs, their words and size limits are `pois.CLASSES`.
+- **Contract** (`pois.json`, `version` 1): `frame` (grid origin, cell, transform), `start_xy_m`,
+  `pois[]` (`id`, `label`, `category`, `aliases`, `hints`, `kind` object | manual, `class`,
+  `confidence`, `frames`, `box` {centre, size, yaw, corners in metres and world units, footprint},
+  `centre_m`, `centre_world`, `standing_point` {xy_m, xy_world, distance_m, source},
+  `view` {position, look_at in metres and world units}, `best_frame` {stem, index, bbox_norm},
+  `thumbnail`, `room`, `route_from_start` {found, length_m}), `rooms[]` (`id`, `label`,
+  `aliases`, `confidence`, `polygon_m`, `area_m2`, `centre_m`, `standing_point`,
+  `route_from_start`, `pois`), `search.docs[]` (tokenised documents for `pois_search`),
+  `manual.unmatched`, `stats`, `provenance`.
+- **Standing point:** a walkable cell 0.5–2.5 m from the object with a clear line to it; the
+  cameras that saw it come first. Reachability is verified with `navmap.route` from the first
+  camera position. A POI without one is exported with `standing_point: null` (no route offered).
+- **Rooms:** watershed on the width of the walkable area, merged where the pass between two
+  basins is not narrower than the rooms it joins by `room_peak_height`; doorway planes of
+  `reflectors.json` are cut when present. A click resolves to the room whose polygon holds it.
+  Names come from contents (bedroom, kitchen, living room, bathroom, dining area, study,
+  corridor, else "room N"); venue names ("Meeting Room A") come from `pois_manual.json`.
+- **Search:** `pois_search.search(index, query, k)`; the rules are in its docstring and are
+  repeated in `nav_demo.html`; a test runs both on the same queries under Node.
+- **Ids** are the class plus the centre on a 0.5 m grid, so manual edits survive re-runs.
 
 ## Held-out split
 

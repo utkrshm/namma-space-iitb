@@ -388,6 +388,34 @@ class NavmapConfig:
 
 
 @dataclass(frozen=True)
+class PoiConfig:
+    """Points of interest, rooms and search (`spacegen.pois`); lengths in metres."""
+
+    max_frames: int = 400  # frames used for objects (evenly spaced over the capture)
+    pixel_stride: int = 2  # every n-th labelled pixel is lifted
+    min_confidence: float = 0.3
+    max_range: float = 6.0  # depth beyond this is not trusted for objects
+    label_margin: int = 2  # pixels around a label boundary are skipped
+    voxel: float = 0.08  # clustering grid
+    min_voxel_frames: int = 2  # a voxel must be seen in this many frames
+    join_gap: int = 1  # voxels bridged when joining a cluster (1 = touching incl. diagonals+1)
+    # An object must be seen in at least this many of the used frames. 8 of 400: with 3, one in
+    # three objects was a mistake on the hostel capture (a bed corner called a mirror).
+    min_frames: int = 8
+    min_camera_spread: float = 0.3  # ... from positions at least this far apart (m)
+    min_voxels: int = 6  # smallest cluster (voxels)
+    stand_min: float = 0.5  # standing point distance range from the object's box (m)
+    stand_max: float = 2.5
+    stand_preferred: float = 1.2
+    room_peak_min: float = 0.45  # a room's roomiest point is at least this far from walls (m)
+    room_peak_height: float = 0.25  # saddle depth that separates two rooms (m)
+    room_min_area: float = 2.0  # m²
+    room_reach: float = 0.8  # floor beyond the walkable area that still belongs to a room
+    room_close: float = 0.6  # notches narrower than this (unseen floor under a bed) are filled
+    route_ceiling: float = 120.0  # routes longer than this (m) are reported as not found
+
+
+@dataclass(frozen=True)
 class PipelineConfig:
     ingest: IngestConfig = field(default_factory=IngestConfig)
     sfm: SfmConfig = field(default_factory=SfmConfig)
@@ -400,6 +428,7 @@ class PipelineConfig:
     tour: TourConfig = field(default_factory=TourConfig)
     demo: DemoConfig = field(default_factory=DemoConfig)
     navmap: NavmapConfig = field(default_factory=NavmapConfig)
+    pois: PoiConfig = field(default_factory=PoiConfig)
 
     @classmethod
     def from_toml(cls, path: str | Path | None) -> PipelineConfig:
