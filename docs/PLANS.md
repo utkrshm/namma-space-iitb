@@ -178,6 +178,40 @@ Record substantive decisions and their implementation steps here before executio
   0.5° of the hand refit; tests for bed, glossy floor, sparse floor, two levels, pitched
   phone; A/B on the same cameras and held-out views before merging.
 
+## 13-11-26 13:40:00 IST — spacegen Round 2: first A/B of the merged packages
+
+- **Status:** recorded; defaults unchanged pending new_home and the surface model.
+- **Arms** (10k steps, same held-out views, scoreboard with the corrected floor frame;
+  tables in `outputs/spacegen/r2/ab1/<run>/scoreboard.md`). Repeat of the old default
+  gives the noise: PSNR ±0.1 dB (vyas_room) to ±0.35 dB (m-block), flat rms ±0.0007,
+  normals ±0.4°.
+
+  | capture | arm | PSNR | depth err | flat rms | normals | holes |
+  |---|---|---|---|---|---|---|
+  | vyas_room | old default / repeat | 22.87 / 22.98 | 1.27% | 1.10 / 1.03% | 9.1° | 0.6% |
+  | vyas_room | fused, own MVS | 23.09 | 1.13% | 1.14% | 10.4° | 0.6% |
+  | vyas_room | fused, MVSAnywhere | 23.27 | 1.15% | 0.94% | 8.9° | 0.7% |
+  | vyas_room | + world planes (round 1) | 23.22 | 1.16% | 0.95% | 9.2° | 0.7% |
+  | vyas_room | + carving | 22.88 | 1.15% | 0.95% | 8.7° | 0.7% |
+  | m-block | old default / repeat | 22.09 / 21.73 | 1.66% | 0.90 / 0.89% | 9.3 / 8.9° | 6.2% |
+  | m-block | fused, own MVS | 22.12 | 1.53% | 0.88% | 9.7° | 6.2% |
+  | m-block | fused, MVSAnywhere | 21.85 | 1.42% | 0.79% | 9.8° | 5.7% |
+  | m-block | + world planes (round 2) | 21.96 | 1.42% | 0.82% | 7.5° | 5.7% |
+  | m-block | + carving | 21.77 | 1.41% | 0.88% | 9.8° | 5.5% |
+
+- **Reading:** fusion with MVSAnywhere lowers depth error by 10–14% and flat rms by
+  9–12% at equal or better PSNR; gains are real but modest. The earlier arm with raw
+  MVSAnywhere at full weight plus per-frame planes scored flatter per view (0.65% /
+  5.9° on m-block, 0.80% / 6.5° on vyas_room): the fused prior's confidence weights and
+  the lower plane coverage (53–63% of wall pixels vs 67–77%) regularise less. Flat rms
+  and normals are per-view measures and do not see offsets between views; a world-level
+  flatness check is needed before judging. Handed to the surface-model package (WP3b).
+- **Mirrors:** the scoreboard reference for vyas_room was rebuilt from the hand labels
+  and the new detector's planes (`r2/refs2/`): the share of mirror pixels showing a room
+  behind the glass is 0–2.4% in every arm; "nearer" pixels are a wardrobe in front.
+  The detector still splits the dressing mirror into three planes, one confirmed at a
+  wrong orientation; carving costs ~0.4 dB on vyas_room. Carving stays off by default.
+
 ## 12-11-26 07:15:00 IST — spacegen Round 2: geometry-first architecture
 
 - **Status:** adopted; built in work packages on branches off `feat/r2-glass-mirrors`,
