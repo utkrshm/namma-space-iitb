@@ -447,10 +447,12 @@ The phone-navigation branch represents the optional live-camera AR experience, d
 
 One command scores a trained splat arm on image quality (from `metrics.json`) and geometry
 (depth against SfM points, wall/floor/ceiling flatness and normal noise, cross-view depth
-consistency, off-path holes and floaters, mirror shares) and compares arms with a paired
+consistency, world-level plane flatness pooled over views, off-path holes and floaters,
+mirror shares) and compares arms with a paired
 bootstrap over held-out frames. Contract: input is a run folder with `exp/<arm>/splat/`, a
 scene frame (`--frame`, default the run's, else estimated; recorded in the output), and one
 mirror reference per run in `scripts/scoreboard_refs/<run>.json` (planes in the format of
 `scene.reflectors.json` plus kind and checked label; `make-reference` copies an arm's planes
 for a person to edit). Output goes only to `--out`: `<arm>/scoreboard.json`, `scoreboard.md`,
-`scoreboard.csv`, `contact_sheet.jpg`. Metric definitions are in the script docstring.
+`scoreboard.csv`, `contact_sheet.jpg`. `compare --repeat A B` takes the run-to-run noise from
+two repeats of one training. Metric definitions are in the script docstring.
