@@ -235,7 +235,7 @@ def test_camera_path_through_narrow_gap_stays_free():
     assert ((crossing[:, 1] > 2.0) & (crossing[:, 1] < 2.5)).all()
 
 
-@pytest.mark.parametrize("kind", ["mirror", "windowpane"])
+@pytest.mark.parametrize("kind", ["mirror", "glass"])
 def test_mirror_plane_makes_the_wall_solid(kind):
     # The mirror wall at x = 4 shows a reflected room: depth is rendered through it.
     solids = [FLOOR, CEILING, box(-0.2, 0, -0.2, 5.2), box(0, 8, -0.2, 0), box(0, 8, 5, 5.2)]
@@ -344,3 +344,22 @@ def test_stale_scene_frame_is_estimated_again_without_writing(tmp_path):
     frame = current_frame(tmp_path, solution)
     assert frame.version >= 2 and frame.camera_height == pytest.approx(1.4, abs=0.1)
     assert (tmp_path / "scene_frame.json").read_text() == before
+
+
+def test_load_depth_uses_the_fused_prior_with_confidence(tmp_path):
+    folder = tmp_path / "depth"
+    folder.mkdir()
+    rows, cols = 24, 32
+    # A tilted plane: inverse depth 0.5 + 0.01 x, fitted with the identity (a = 1, b = 0).
+    inverse = (0.5 + 0.01 * np.arange(cols))[None, :].repeat(rows, 0).astype(np.float32)
+    np.save(folder / "00001.npy", inverse)
+    (folder / "alignment.json").write_text(
+        json.dumps({"00001": {"a": 1.0, "b": 0.0, "points": 100, "error": 0.01}})
+    )
+    loaded = load_depth(folder, "00001")
+    assert loaded is not None
+    depth, confidence = loaded
+    assert depth.shape == (rows, cols) and confidence is not None
+    assert depth == pytest.approx(1 / inverse, rel=0.05)
+    assert ((confidence >= 0) & (confidence <= 1)).all()
+    assert load_depth(folder, "00009") is None

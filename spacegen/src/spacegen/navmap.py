@@ -77,9 +77,9 @@ CODES = {
 }
 FLOOR_BAND = 0.10  # metres around z = 0 that count as floor
 Z_MARGIN = 0.15  # the voxel grid starts this far below the floor
-# A window is glass too: nothing can be walked through it, and what is seen beyond it is
-# outside the room (older reflectors.json files call it "windowpane").
-SOLID_KINDS = ("mirror", "glass", "windowpane")
+# Kinds of `reflectors.read_reflectors`: mirror and glass are solid, a doorway stays free,
+# "unknown" follows the depth.
+SOLID_KINDS = ("mirror", "glass")
 
 NavConfig = NavmapConfig
 
@@ -93,32 +93,57 @@ def metres_per_unit(frame) -> float:
 # --------------------------------------------------------------------------- depth input
 
 
-def load_depth(depth_dir, stem: str) -> tuple[np.ndarray, np.ndarray | None] | None:
+def load_depth(
+    depth_dir, stem: str, image=None, prefer_fused: bool = False
+) -> tuple[np.ndarray, np.ndarray | None] | None:
     """``(z_depth, confidence)`` of one frame on the depth grid, world units, or None.
 
-    ``depth/mvsa/<stem>.npy`` when present, else what `reflectors._frame_depth` assembles
-    (own stereo over fitted monocular depth). Zero means no depth. ``confidence`` is a
-    [0, 1] map of the same shape from ``depth/confidence/<stem>.npy`` (written by a future
-    fused depth), else None.
+    Zero depth means none. ``confidence`` is a [0, 1] map of the same shape, or None.
+    Sources, in order:
+
+    1. ``depth_fusion.fused_prior`` (depth and confidence) when ``prefer_fused``; it
+       costs about 0.4 s a frame.
+    2. ``depth/mvsa/<stem>.npy`` (MVSAnywhere; confidence from ``depth/confidence/<stem>.npy``
+       when present, else None).
+    3. ``depth_fusion.fused_prior`` again (own stereo over fitted monocular depth, with
+       confidence); ``image`` (path or RGB array) switches on its texture gate.
+    4. What `reflectors._frame_depth` assembles, no confidence.
     """
     depth_dir = Path(depth_dir)
-    path = depth_dir / "mvsa" / f"{stem}.npy"
-    depth = None
-    if path.exists():
-        depth = np.load(path).astype(np.float32)
-    else:
-        fits_path = depth_dir / "alignment.json"
-        if fits_path.exists():
-            from .reflectors import _frame_depth
+    from .depth_fusion import fused_prior
 
-            depth = _frame_depth(depth_dir, stem, json.loads(fits_path.read_text()))
+    def fused():
+        try:
+            found = fused_prior(depth_dir, stem, image)
+        except (OSError, ValueError, KeyError):
+            return None
+        return None if found is None else (found.depth, found.confidence)
+
+    out = fused() if prefer_fused else None
+    depth = conf = None
+    if out is not None:
+        depth, conf = out
+    elif (depth_dir / "mvsa" / f"{stem}.npy").exists():
+        depth = np.load(depth_dir / "mvsa" / f"{stem}.npy")
+        conf_path = depth_dir / "confidence" / f"{stem}.npy"
+        conf = np.load(conf_path) if conf_path.exists() else None
+    else:
+        out = fused()
+        if out is not None:
+            depth, conf = out
+        else:
+            fits_path = depth_dir / "alignment.json"
+            if fits_path.exists():
+                from .reflectors import _frame_depth
+
+                depth = _frame_depth(depth_dir, stem, json.loads(fits_path.read_text()))
     if depth is None:
         return None
     depth = np.nan_to_num(np.asarray(depth, dtype=np.float32), nan=0.0, posinf=0.0)
-    conf_path = depth_dir / "confidence" / f"{stem}.npy"
-    conf = np.load(conf_path).astype(np.float32) if conf_path.exists() else None
-    if conf is not None and conf.shape != depth.shape:
-        conf = None
+    if conf is not None:
+        conf = np.asarray(conf, dtype=np.float32)
+        if conf.shape != depth.shape:
+            conf = None
     return depth, conf
 
 
@@ -128,7 +153,9 @@ def load_openings(depth_dir) -> list[dict]:
     path = Path(depth_dir) / "reflectors.json"
     if not path.exists():
         return []
-    value = json.loads(path.read_text())
+    from .reflectors import read_reflectors
+
+    value = read_reflectors(json.loads(path.read_text()))
     out = []
     for i, kind in enumerate(value.get("kinds", [])):
         if kind == "floor":
@@ -935,7 +962,7 @@ def build_run(run, out_dir=None, config: NavConfig | None = None, indices=None, 
     stems = [p.stem for p in solution.image_paths]
     grid = build_navgrid(
         solution.cameras,
-        lambda i: load_depth(depth_dir, stems[i]),
+        lambda i: load_depth(depth_dir, stems[i], solution.image_paths[i]),
         frame,
         load_openings(depth_dir),
         config,
