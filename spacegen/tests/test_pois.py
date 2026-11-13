@@ -3,7 +3,10 @@ from boxes (no segmenter, no mocks of the code under test), noise is seeded."""
 
 import json
 import math
+import shutil
+import subprocess
 
+import cv2
 import numpy as np
 import pytest
 
@@ -16,6 +19,7 @@ from spacegen.pois import (
     load_manual,
     match_poi,
 )
+from spacegen.pois_export import write_outputs
 from spacegen.pois_rooms import split_rooms
 from spacegen.pois_search import build_index, normalise, search
 from spacegen.scene_frame import SceneFrame
@@ -322,3 +326,72 @@ def test_route_between_pois_uses_the_doorway(built, world):
     assert any(
         abs(p[0] - 6.1) < 0.6 and 1.9 < p[1] < 3.1 for p in np.vstack([r.polyline, [(6.1, 2.5)]])
     )
+
+
+NODE_DRIVER = """
+const fs = require('fs');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+const logic = html.match(/<script id="logic">([\\s\\S]*?)<\\/script>/)[1];
+const data = JSON.parse(html.match(/<script id="data" type="application\\/json">([\\s\\S]*?)<\\/script>/)[1].replace(/<\\\\\\//g, '</'));
+const m = {exports: {}};
+new Function('module', logic)(m);
+const {search, route, makeGrid, normalise} = m.exports;
+const jobs = JSON.parse(process.argv[2]);
+const g = makeGrid(data.grid);
+const out = {routes: jobs.routes.map(([a, b]) => { const r = route(g, a, b);
+  return r.found ? {found: true, length: r.length_m, poly: r.polyline, steps: r.steps.map((s) => s.text)} : {found: false}; }),
+  searches: jobs.queries.map((q) => search(data.index, q, 5).map((h) => [h.id, h.score])),
+  tokens: jobs.queries.map((q) => normalise(q))};
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_html_planner_and_search_match_python(built, world, tmp_path):
+    """The JavaScript in nav_demo.html gives the Python planner's routes and search ranks."""
+    contract, room_map = built
+    grid = world[3]
+    cv2.imwrite(str(tmp_path / "frame.jpg"), np.full((HEIGHT, WIDTH, 3), 90, np.uint8))
+    write_outputs(contract, grid, room_map, tmp_path, lambda i: tmp_path / "frame.jpg")
+    assert (tmp_path / "pois" / "rooms.png").exists() and (tmp_path / "pois" / "thumbs").is_dir()
+    assert "http://" not in (tmp_path / "nav_demo.html").read_text().replace(
+        "http://www.w3.org", ""
+    )
+    pois = contract["pois"]
+    pairs = [
+        [contract["start_xy_m"], p["standing_point"]["xy_m"]]
+        for p in pois
+        if p["standing_point"] is not None
+    ]
+    pairs += [
+        [a["standing_point"]["xy_m"], b["standing_point"]["xy_m"]]
+        for a, b in zip(pois, pois[::-1], strict=False)
+    ]
+    pairs += [[[3.0, 2.5], [9.0, 4.0]], [[0.8, 1.3], [8.0, 0.5]], [[50.0, 50.0], [3.0, 2.5]]]
+    queries = [
+        "sofa",
+        "3 seater sofa",
+        "double bed",
+        "bed in bedroom",
+        "bedrom",
+        "quantum",
+        "sofa near bed",
+    ]
+    jobs = {"routes": pairs, "queries": queries}
+    done = subprocess.run(
+        ["node", "-e", NODE_DRIVER, str(tmp_path / "nav_demo.html"), json.dumps(jobs)],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    for (a, b), js in zip(pairs, got["routes"], strict=True):
+        py = route(grid, a, b)
+        assert js["found"] == (py.polyline is not None)
+        if py.polyline is not None:
+            assert js["length"] == pytest.approx(py.length_m, abs=1e-6)
+            assert np.allclose(js["poly"], py.polyline, atol=1e-6)
+            assert js["steps"] == [s["text"] for s in py.steps]
+    index = contract["search"]["docs"]
+    for q, js, tokens in zip(queries, got["searches"], got["tokens"], strict=True):
+        assert tokens == normalise(q)
+        assert [(i, s) for i, s in js] == [(r["id"], r["score"]) for r in search(index, q, 5)]

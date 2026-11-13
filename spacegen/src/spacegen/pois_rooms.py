@@ -17,8 +17,8 @@ Method (watershed on the width of free space):
 3. Neighbouring basins are merged when the lower of the two peaks is less than
    ``room_peak_height`` above the saddle between them (a doorway is much narrower than the
    rooms it joins; furniture bays are not). Basins whose peak is below ``room_peak_min``
-   are merged into their widest neighbour, or dropped when alone and smaller than
-   ``room_min_area``.
+   are merged into their widest neighbour; rooms smaller than ``room_min_area`` are dropped
+   (the largest basin is always kept, so a capture of one small room has one room).
 4. Labels spread over floor and obstacle cells within ``room_reach`` of the walkable area
    and over notches narrower than ``room_close`` (floor never seen under a bed), so a click
    on a sofa or bed resolves to its room; polygons are the outer contour of
@@ -218,8 +218,8 @@ def split_rooms(grid: NavGrid, cfg: PoiConfig | None = None, doorways=()) -> Roo
         comp, n = ndimage.label(merged == k)
         sizes = ndimage.sum(np.ones_like(comp), comp, range(1, n + 1))
         keep.append((int(sizes.max()), k, comp == (1 + int(np.argmax(sizes)))))
-    keep = [t for t in keep if t[0] * grid.cell**2 >= cfg.room_min_area]
     keep.sort(key=lambda t: -t[0])
+    keep = [t for i, t in enumerate(keep) if i == 0 or t[0] * grid.cell**2 >= cfg.room_min_area]
     for number, (_, _, mask) in enumerate(keep, start=1):
         labels[mask] = number
     labels = _spread(labels, grid, cfg)

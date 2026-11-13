@@ -21,7 +21,7 @@ footprint and height plausible for its class (`CLASSES`); anything else is dropp
 **Names.** ``label`` in plain words; size words only when measured: a sofa 1.3–1.8 m long is
 a "2-seater sofa", 1.8–2.6 m a "3-seater sofa", else "sofa"; a bed under 1.2 m wide a "single
 bed", 1.35–2.2 m wide (and 1.7 m long) a "double bed", else "bed"; a table with two chairs
-within 1.5 m a "dining table". ``aliases`` and ``hints`` (what one does there: sit, sleep)
+within 1.5 m (1.4 m long) or three chairs a "dining table". ``aliases`` and ``hints`` (what one does there: sit, sleep)
 feed `pois_search`. Ids are the class and the centre on a 0.5 m grid (``bed-x+3y-5``), so
 they survive re-runs on other frames; manual edits find their POI by id, falling back to the
 nearest POI of the class within 0.75 m of the position in the id.
@@ -640,18 +640,15 @@ def poi_from_instance(inst: dict, grid: NavGrid, stems, cam_xy) -> dict:
 
 
 def refine_by_context(pois: list[dict]) -> None:
-    """A table with two or more chairs within 1.5 m is also a "dining table"."""
+    """A long table (1.4 m or more) with two chairs within 1.5 m of its edge, or any table with
+    three, is also a "dining table"."""
     chairs = [p for p in pois if p.get("class") in ("chair", "swivel chair", "armchair")]
     for p in pois:
         if p.get("class") != "table" or p.get("named_by") == "manual":
             continue
-        near = [
-            c
-            for c in chairs
-            if math.dist(c["centre_m"][:2], p["centre_m"][:2])
-            <= 1.5 + max(p["box"]["size_m"][:2]) / 2
-        ]
-        if len(near) >= 2:
+        reach = 1.5 + max(p["box"]["size_m"][:2]) / 2
+        near = [c for c in chairs if math.dist(c["centre_m"][:2], p["centre_m"][:2]) <= reach]
+        if len(near) >= 3 or (len(near) >= 2 and max(p["box"]["size_m"][:2]) >= 1.4):
             p["label"] = "dining table"
             p["aliases"] = sorted({*p["aliases"], "table"})
             p["hints"] = sorted({*p["hints"], "dine", "dinner"})
@@ -988,3 +985,64 @@ def build_pois(
             ],
         },
     }, room_map
+
+
+def build_run(
+    run, out_dir=None, config: PoiConfig | None = None, manual_path=None, nav_dir=None,
+    device: str = "cuda:0", log=print,
+):  # fmt: skip
+    """POIs of a finished run folder (``sfm/``, ``frames/``, ``depth/``); files go to
+    ``<out_dir or run>/pois/`` and ``nav_demo.html`` (see `pois_export`).
+
+    The navigation grid is read from ``nav_dir``, else ``<out>/nav``, else ``<run>/nav``;
+    when none exists it is built (CPU, minutes) into ``<out>/nav``. Frames without cached
+    labels are segmented on ``device`` (cache ``<out>/pois/seg/``). The manual layer is
+    ``manual_path``, else ``<out>/pois_manual.json``. Returns the contract.
+    """
+    from .navmap import build_run as build_nav
+    from .navmap import load_depth, load_navgrid, load_openings
+    from .pois_export import write_outputs
+    from .sfm import load_solution
+
+    config = config or PoiConfig()
+    run = Path(run)
+    out = Path(out_dir) if out_dir is not None else run
+    solution = load_solution(run / "sfm", run / "frames")
+    cameras = solution.cameras
+    stems = [p.stem for p in solution.image_paths]
+    depth_dir = run / "depth"
+
+    nav = next(
+        (
+            Path(d)
+            for d in (nav_dir, out / "nav", run / "nav")
+            if d and (Path(d) / "grid.json").exists()
+        ),
+        None,
+    )
+    if nav is None:
+        build_nav(run, out, log=log)
+        nav = out / "nav"
+    grid = load_navgrid(nav)
+
+    indices = np.unique(
+        np.linspace(0, len(cameras) - 1, min(config.max_frames, len(cameras))).round().astype(int)
+    )
+
+    def depth_of(i):
+        return load_depth(depth_dir, stems[i], solution.image_paths[i])
+
+    first = depth_of(int(indices[0]))
+    shapes = {stems[i]: first[0].shape for i in indices}
+    seg_dir = out / "pois" / "seg"
+    segment_labels([solution.image_paths[i] for i in indices], shapes, seg_dir, device, log)
+
+    contract, room_map = build_pois(
+        cameras, depth_of, lambda i: read_labels(seg_dir, stems[i]), grid, config,
+        load_openings(depth_dir), load_manual(manual_path or out / "pois_manual.json"),
+        indices, None, stems, log,
+    )  # fmt: skip
+    contract["provenance"]["run"] = str(run)
+    contract["provenance"]["navgrid"] = str(nav)
+    write_outputs(contract, grid, room_map, out, lambda i: solution.image_paths[i])
+    return contract

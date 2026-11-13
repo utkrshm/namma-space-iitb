@@ -398,7 +398,9 @@ class PoiConfig:
     voxel: float = 0.08  # clustering grid
     min_voxel_frames: int = 2  # a voxel must be seen in this many frames
     join_gap: int = 1  # voxels bridged when joining a cluster (1 = touching incl. diagonals+1)
-    min_frames: int = 3  # an object must be seen in at least this many frames ...
+    # An object must be seen in at least this many of the used frames. 8 of 400: with 3, one in
+    # three objects was a mistake on the hostel capture (a bed corner called a mirror).
+    min_frames: int = 8
     min_camera_spread: float = 0.3  # ... from positions at least this far apart (m)
     min_voxels: int = 6  # smallest cluster (voxels)
     stand_min: float = 0.5  # standing point distance range from the object's box (m)

@@ -13,6 +13,8 @@ from .mvs import compute_mvs, gap_seeds
 from .navmap import NavGrid, Route, build_navgrid, build_run, load_depth, route
 from .pipeline import STAGES, run
 from .planar import planar_priors
+from .pois import build_pois
+from .pois_search import search as search_pois
 from .reflectors import find_reflectors
 from .reslice import reslice, run_solution
 from .scale import ScaleVote, estimate_scale
@@ -41,6 +43,7 @@ __all__ = [
     "align_metric_depth",
     "audit_model",
     "build_navgrid",
+    "build_pois",
     "build_run",
     "compute_mvs",
     "compute_support",
@@ -67,6 +70,7 @@ __all__ = [
     "run_frame",
     "run_solution",
     "save_ply",
+    "search_pois",
     "solve_cameras",
     "support_map",
     "train_splat",
