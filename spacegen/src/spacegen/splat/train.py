@@ -354,9 +354,15 @@ class Priors:
         return Prior(mono, metric, measured, planar, confidence, normal_inverse)
 
 
-def textureless_weight(rgb: torch.Tensor, scale: float) -> torch.Tensor:
-    """Per pixel, exp(−(gradient magnitude / scale)²) of the grey image [H,W,3] → [H,W]."""
+def textureless_weight(rgb: torch.Tensor, scale: float, relative: bool = False) -> torch.Tensor:
+    """Per pixel, exp(−(gradient magnitude / scale)²) of the grey image [H,W,3] → [H,W].
+
+    ``relative`` takes the gradient of log(grey + 0.02) instead (relative contrast), so
+    dark wood grain counts as texture as bright texture of the same contrast does.
+    """
     grey = rgb.mean(-1)[None, None]
+    if relative:
+        grey = torch.log(grey.clamp_min(0) + 0.02)
     padded = F.pad(grey, (1, 1, 1, 1), mode="replicate")
     along_x = (padded[..., 1:-1, 2:] - padded[..., 1:-1, :-2]) / 2
     along_y = (padded[..., 2:, 1:-1] - padded[..., :-2, 1:-1]) / 2
@@ -410,11 +416,34 @@ def prior_weights(prior: Prior, textureless: torch.Tensor):
     return valid, depth_weight, normal_weight, metric
 
 
-def prior_losses(depth, alpha, target, intrinsics, prior: Prior, config: SplatConfig):
+def texture_scale(config: SplatConfig) -> tuple[float, bool]:
+    """``(scale, relative)`` arguments of `textureless_weight` for ``config``."""
+    if config.textureless_relative:
+        return config.textureless_relative_gradient, True
+    return config.textureless_gradient, False
+
+
+def prior_losses(
+    depth,
+    alpha,
+    target,
+    intrinsics,
+    prior: Prior,
+    config: SplatConfig,
+    surface=None,
+    trusted_scale: float = 1.0,
+):
     """``(depth loss, normal loss)`` of one render against its depth prior.
 
     ``depth`` and ``alpha`` are the render's, ``target`` the image, all at full size;
     ``prior`` is `Priors.get`'s `Prior`. The comparison runs at the prior's resolution.
+
+    The normal prior is compared with the normals of the rendered depth and/or the
+    rendered disc normals of ``surface`` (`spacegen.splat.surface.Surface`), as
+    ``config.normal_prior_target`` says; without ``surface`` only depth normals are
+    available. ``trusted_scale`` multiplies the weight of stereo and plane pixels (and
+    of plane normals) without changing the normalisation, so a caller that fades the
+    whole loss can keep those pixels at full weight.
     """
     mono, metric = prior.mono, prior.metric
     size = mono.shape
@@ -424,8 +453,12 @@ def prior_losses(depth, alpha, target, intrinsics, prior: Prior, config: SplatCo
     if metric is None:
         return patch_pearson(small_depth, mono, opaque), small_depth.new_zeros(())
     small_target = F.interpolate(target.permute(2, 0, 1)[None], size=size, mode="area")[0]
-    textureless = textureless_weight(small_target.permute(1, 2, 0), config.textureless_gradient)
+    textureless = textureless_weight(small_target.permute(1, 2, 0), *texture_scale(config))
     valid, depth_weight, normal_weight, normal_source = prior_weights(prior, textureless)
+    trusted = torch.zeros_like(valid)
+    for mask in (prior.measured, prior.planar):
+        if mask is not None:
+            trusted = trusted | mask
     if valid.sum() < 64:
         zero = small_depth.new_zeros(())
         return zero, zero
@@ -437,15 +470,32 @@ def prior_losses(depth, alpha, target, intrinsics, prior: Prior, config: SplatCo
     inverse = small_alpha / small_depth.clamp_min(1e-6)
     residual = (inverse - metric)[valid].abs() / metric[valid].median()
     weight = depth_weight[valid]
-    depth_loss = (weight * residual).sum() / weight.sum().clamp_min(1e-12)
+    scaled = torch.where(trusted[valid], weight * trusted_scale, weight)
+    depth_loss = (scaled * residual).sum() / weight.sum().clamp_min(1e-12)
 
     k = intrinsics.clone()
     k[:2] *= size[1] / depth.shape[1]
-    rendered_normals = depth_normals(small_depth, k)
     prior_normals = depth_normals(1 / normal_source.clamp_min(1e-6), k)
     weight = normal_weight * opaque
-    disagreement = 1 - (rendered_normals * prior_normals).sum(-1)
-    normal_loss = (weight * disagreement).sum() / weight.sum().clamp_min(1.0)
+    scaled = (
+        weight
+        if prior.planar is None
+        else torch.where(prior.planar, weight * trusted_scale, weight)
+    )
+    if config.normal_prior_target == "gaussian" and surface is None:
+        # Disc normals only exist on steps with a surface pass.
+        return depth_loss, depth_loss.new_zeros(())
+    rendered = []
+    if config.normal_prior_target != "gaussian":
+        rendered.append(depth_normals(small_depth, k))
+    if config.normal_prior_target != "depth" and surface is not None:
+        from .surface import downsampled_normals
+
+        rendered.append(downsampled_normals(surface, size))
+    disagreement = sum(1 - (normals * prior_normals).sum(-1) for normals in rendered) / len(
+        rendered
+    )
+    normal_loss = (scaled * disagreement).sum() / weight.sum().clamp_min(1.0)
     return depth_loss, normal_loss
 
 
@@ -723,6 +773,9 @@ def train_splat(
     extent = scene_extent([cameras[i] for i in train_indices], points)
     # The scale of `neighbour_exposure` for held-out ``psnr_nb``.
     camera_height = _camera_height([cameras[i] for i in train_indices], points)
+    scale_unit = _scale_unit(config, camera_height, radius, log)
+    if config.normal_prior_target not in ("depth", "gaussian", "both"):
+        raise ValueError(f"normal_prior_target {config.normal_prior_target!r}")
     if isinstance(initial, (str, Path)):
         model = load_ply(initial, device)
     elif isinstance(initial, GaussianModel):
@@ -856,9 +909,10 @@ def train_splat(
         refine_pose = config.pose_refinement and step >= config.pose_start_step
         camera_to_world = corrections.camera_to_world(index, base) if refine_pose else base
         k = torch.tensor(camera.intrinsics, dtype=torch.float32, device=device)
+        world_to_camera = torch.linalg.inv(camera_to_world)
         rgb, depth, alpha, info = render(
             model,
-            torch.linalg.inv(camera_to_world),
+            world_to_camera,
             k,
             width,
             height,
@@ -877,17 +931,32 @@ def train_splat(
         structure = ssim(rgb, target)
         loss = (1 - config.ssim_weight) * l1 + config.ssim_weight * (1 - structure)
         loss = loss + config.opacity_regularization * model.params["opacities"].sigmoid().mean()
-        loss = loss + config.scale_regularization * model.params["scales"].exp().mean()
+        loss = loss + config.scale_regularization * (
+            model.params["scales"].exp().mean() / scale_unit
+        )
         if config.needle_weight > 0:
             loss = loss + config.needle_weight * needle_penalty(
                 model.params["scales"], config.needle_ratio
             )
         prior = priors.get(index, device) if priors is not None else None
+        terms, surface = surface_losses(
+            model, config, step, world_to_camera, k, width, height, prior is not None
+        )
+        loss = loss + sum(terms.values())
         if prior is not None and model.reflectors is not None:
             prior = drop_mirror_depths(prior, camera_to_world.detach(), k, width, model.reflectors)
         if prior is not None:
-            depth_loss, normal_loss = prior_losses(depth, alpha, target, k, prior, config)
             fade = prior_decay ** (step / config.steps)
+            depth_loss, normal_loss = prior_losses(
+                depth,
+                alpha,
+                target,
+                k,
+                prior,
+                config,
+                surface,
+                1 / fade if config.constant_trusted_prior else 1.0,
+            )
             loss = loss + fade * (
                 config.depth_prior_weight * depth_loss + config.normal_prior_weight * normal_loss
             )
@@ -937,6 +1006,7 @@ def train_splat(
                 "elapsed_s": time.perf_counter() - started,
                 "gpu_peak_gib": torch.cuda.max_memory_allocated() / 2**30,
                 "means_lr": optimizers["means"].param_groups[0]["lr"],
+                **{name: float(value.detach()) for name, value in terms.items()},
             }
             with log_path.open("a") as stream:
                 stream.write(json.dumps(row) + "\n")
@@ -1002,6 +1072,51 @@ def train_splat(
     }
     write_json(metrics_path, metrics)
     return metrics
+
+
+def _scale_unit(config: SplatConfig, camera_height, radius: float, log) -> float:
+    """Length that ``scale_regularization`` divides the scales by (world units)."""
+    if config.scale_regularization_unit == "world":
+        return 1.0
+    if config.scale_regularization_unit != "camera_height":
+        raise ValueError(f"scale_regularization_unit {config.scale_regularization_unit!r}")
+    if camera_height is None:
+        log("no camera height: scale regularisation in scene radii instead")
+        return radius
+    return camera_height
+
+
+def surface_losses(model, config: SplatConfig, step, world_to_camera, k, width, height, prior):
+    """``(weighted terms, surface)`` of the surface model (`spacegen.splat.surface`) at
+    ``step``: a dict of the active terms (already multiplied by their scheduled weights)
+    and the surface pass, or None when this step has none. ``prior`` says whether the
+    view has a depth prior, whose normal term may need the pass."""
+    from .surface import (
+        depth_normal_loss,
+        depth_spread_loss,
+        flatten_penalty,
+        ramp,
+        render_surface,
+    )
+
+    def weight(value, start):
+        return value * ramp(step, config.steps, start, config.surface_ramp) if value > 0 else 0.0
+
+    terms = {}
+    flatten = weight(config.flatten_weight, config.flatten_start)
+    if flatten > 0:
+        terms["flatten"] = flatten * flatten_penalty(model.params["scales"])
+    consistency = weight(config.depth_normal_weight, config.depth_normal_start)
+    spread = weight(config.depth_spread_weight, config.depth_spread_start)
+    wanted = consistency > 0 or spread > 0 or (prior and config.normal_prior_target != "depth")
+    if not wanted or step % max(config.surface_every, 1):
+        return terms, None
+    surface = render_surface(model, world_to_camera, k, width, height, config.rasterize_mode)
+    if consistency > 0:
+        terms["depth_normal"] = consistency * depth_normal_loss(surface, k)
+    if spread > 0:
+        terms["depth_spread"] = spread * depth_spread_loss(surface)
+    return terms, surface
 
 
 @torch.no_grad()

@@ -14,6 +14,33 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 13-11-26 08:45:52 IST — WP3b: a surface model for 3DGS training (`splat/surface.py`)
+
+- **Status:** adopted on `r2/surface` as switches, all off by default; the recommended
+  combination waits for the 10k-step A/B on three captures.
+- **Decision:** stay on the 3DGS rasteriser and add 2DGS/PGSR-style terms, each behind
+  its own switch: flat Gaussians (`flatten_weight`: mean shortest/middle axis, only the
+  shortest axis gets a gradient), one extra rasterisation per step with per-Gaussian
+  features (disc normal = shortest axis flipped to the camera, and z²) blended with the
+  colour weights (`render_surface`), depth–normal consistency on every covered pixel
+  (`depth_normal_weight`), depth spread Var(z)/z² along the ray (`depth_spread_weight`),
+  and the normal prior compared with the rendered disc normals (`normal_prior_target`
+  = gaussian | both | depth). Starts are shares of the run with a linear ramp. Smaller
+  audit items as switches: `constant_trusted_prior` (#6), `textureless_relative` (#3,
+  training's normal weight only; the fusion's own texture gate is unchanged),
+  `scale_regularization_unit=camera_height` (#9), and `bilateral_gsplat` (#4).
+- **Rationale:** the 12-11 splat audit (#2): depth is the mean of Gaussian centre depths,
+  nothing makes Gaussians flat, and the normal prior acts only through finite differences
+  of that depth, so it never turns Gaussians. `rasterization_2dgs` was not adopted: the
+  reflection layer (`splat/reflect.py`), the CPU rasteriser (`splat/raster.py`), carving,
+  the support/viewer code and the PLY readers all assume 3D Gaussians and gsplat's 3DGS
+  `info`; the MCMC strategy would need its own 2DGS checks. The extra pass reuses all of
+  them and also runs on the CPU.
+- **Affected components:** `splat/surface.py` (new), `splat/train.py`, `config.py`.
+- **Completion criteria:** GPU tests on synthetic walls (`tests/test_surface.py`);
+  3000-step probes on room_m_block_v4 scored with `scripts/scoreboard.py`
+  (`outputs/spacegen/r2/wp3b/`); then the user's 10k A/B.
+
 ## 12-11-26 18:37:32 IST — WP2: one fused depth prior per image (`depth_fusion.py`)
 
 - **Status:** adopted on `r2/depth-fusion`; default on (`splat.depth_fusion=true`,
