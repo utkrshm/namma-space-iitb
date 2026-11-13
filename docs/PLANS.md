@@ -14,6 +14,40 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 12-11-26 18:37:32 IST — WP2: one fused depth prior per image (`depth_fusion.py`)
+
+- **Status:** adopted on `r2/depth-fusion`; default on (`splat.depth_fusion=true`,
+  `splat.stereo_source="auto"`), old prior one switch away (`splat.depth_fusion=false`).
+  Merge only after the training A/B.
+- **Decision:**
+  - `depth.align_depth_maps` adds a tilted fit (`a·mono + b + c·u + d·v`, robust as
+    before) with held-out errors, and rejects fits that put > 0.5% of pixels at
+    inverse depth ≤ 0. `alignment.json` keeps `a`, `b` unchanged (old files load and are
+    upgraded in place by the splat stage, nothing else changes).
+  - `depth_fusion.fused_prior` is the one entry point for depth targets: guide = SfM
+    fit; stereo (MVSAnywhere `depth/mvsa` or own MVS) dropped at depth edges; guided
+    filter with Gaussian windows (σ 15 grid px, regularization 1e-3) fits the guide to
+    stereo; raw stereo only on textured pixels; metric near depth as a weak target
+    (feathered, no swap); confidence for the loss weights; normals from the smooth map.
+  - Training (`Priors`, `prior_weights`) and seeds (`splat/init.py`) consume it; the
+    normal prior stays on over stereo pixels.
+- **Rationale:** the 12-11 depth audit (findings 2–5). Box windows and fitting the
+  guide to stereo were tried and lost: box windows left 1.7–1.9° blank-wall normal
+  spread, a stereo-fitted guide raised own-MVS blank-wall disagreement from 1.4% to
+  2.3% (vyas, 50 images).
+- **CPU validation** (held-out SfM split 50/50, every 8th image; evidence and scripts
+  in `outputs/spacegen/r2/wp2/`): seams in the normal-prior weight 5–10% → 0, >20°
+  normal spikes 8–12% → 3–5.5%, held-out median error lower in every arm except
+  MVSAnywhere on new_home (1.10% → 1.18%). Own MVS also drops stereo more than 10%
+  from the rescaled guide (domes on new_home blank walls otherwise).
+- **Known weakness:** with own MVS, blank-wall disagreement between frames at p90 is
+  worse than the old prior on m-block (12.1% vs 7.1%) and new_home (11.8% vs 10.3%);
+  a few frames whose tilted fit extrapolates over blank areas dominate it.
+  MVSAnywhere's blank-wall normal spread on vyas is 1.66° against the old 1.55°.
+  To be weighed in the A/B.
+- **Affected components:** `depth.py`, `depth_fusion.py`, `mvs.py` (gap seeds),
+  `splat/train.py` (prior loading and weights only), `splat/init.py`, `splat_stage.py`,
+  `config.py`.
 ## 12-11-26 12:14:48 IST — spacegen WP4: openings decided from geometry (mirror / glass / doorway / unknown)
 
 - **Status:** adopted (branch `r2/openings`); steps 1 and 2 done; step 3 (openings from SfM rays on wall planes, B2 of the audit) not started.

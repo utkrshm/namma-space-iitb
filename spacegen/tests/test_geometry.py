@@ -604,9 +604,11 @@ def test_priors_use_planes_only_when_switched_on(tmp_path):
     )
     image = tmp_path / "a.jpg"
 
-    _, metric, measured, mask = Priors(tmp_path, [image]).get(0, "cpu")
+    prior = Priors(tmp_path, [image]).get(0, "cpu")
+    metric, measured, mask = prior.metric, prior.measured, prior.planar
     assert mask is None and measured is None and torch.allclose(metric, torch.tensor(0.5))
-    _, metric, _, mask = Priors(tmp_path, [image], planar=True).get(0, "cpu")
+    prior = Priors(tmp_path, [image], planar=True).get(0, "cpu")
+    metric, mask = prior.metric, prior.planar
     assert mask[:, :4].all() and not mask[:, 4:].any()
     assert torch.allclose(metric[:, :4], torch.tensor(0.25)) and torch.allclose(
         metric[:, 4:], torch.tensor(0.5)

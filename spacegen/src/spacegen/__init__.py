@@ -3,7 +3,8 @@
 from .audit import audit_model
 from .config import PipelineConfig
 from .contracts import Camera, look_at
-from .depth import align_metric_depth, near_inverse_depth
+from .depth import align_depth_maps, align_metric_depth, near_inverse_depth
+from .depth_fusion import FusedDepth, FusionSettings, fused_prior
 from .exposure import CaptureExposure
 from .fill import fill_gaps
 from .floor import FloorEstimate, estimate_floor
@@ -27,6 +28,8 @@ __all__ = [
     "Camera",
     "CaptureExposure",
     "FloorEstimate",
+    "FusedDepth",
+    "FusionSettings",
     "GaussianModel",
     "NavGrid",
     "PipelineConfig",
@@ -34,6 +37,7 @@ __all__ = [
     "ScaleVote",
     "SceneFrame",
     "Solution",
+    "align_depth_maps",
     "align_metric_depth",
     "audit_model",
     "build_navgrid",
@@ -46,6 +50,7 @@ __all__ = [
     "fill_gaps",
     "find_reflectors",
     "find_transients",
+    "fused_prior",
     "gap_seeds",
     "ingest",
     "load_depth",
