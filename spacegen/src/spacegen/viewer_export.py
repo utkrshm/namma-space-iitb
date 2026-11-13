@@ -19,7 +19,8 @@ Output ``<out>/``: ``nav_bundle.json`` and ``thumbs/<poi id>.jpg``. Schema (``ve
 - ``start_xy_m``: the first camera position; ``camera_path_xy_m``: every 5th camera (metres).
 - ``pois[]``: ``id``, ``label``, ``category``, ``aliases``, ``hints``, ``kind``, ``confidence``,
   ``room``, ``centre_m`` [x, y, z], ``box`` {centre_m, size_m, yaw_rad,
-  footprint_m}, ``standing_point`` {xy_m, distance_m} or null, ``view`` {position_m, look_at_m} (floor frame, metres),
+  footprint_m}, ``standing_point`` {xy_m, distance_m} or null,
+  ``view`` {position_m, look_at_m} (floor frame, metres),
   ``thumbnail`` (path relative to the bundle) or null, ``route_from_start`` {found, length_m}.
 - ``rooms[]``: ``id``, ``label``, ``aliases``, ``confidence``, ``polygon_m``, ``area_m2``,
   ``centre_m``, ``standing_point``, ``route_from_start``, ``pois`` (ids).
