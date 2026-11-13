@@ -372,21 +372,24 @@ never show.
 
 ### World planes (`spacegen.planar`)
 
-`spacegen.planar` gives every wall, floor and ceiling one plane in the SfM world, for
-the splat's depth prior (`splat.planar_prior`) and for the navigation and opening
-stages. Each training frame is segmented (Mask2Former, ADE20K; labels cached in
-`depth/planar_labels/`), each region gets per-frame RANSAC plane hypotheses, and
-hypotheses of one surface are clustered in world space: same side (normals point
-towards the cameras that saw them, so the two faces of a wall stay apart), normals
-within 8°, stereo/SfM points within 2 % of their camera distance (monocular-only
-hypotheses 5 %), overlapping extents. One plane per cluster is refitted from all frames
-(stereo and SfM points first, monocular depth only to break ties; Cauchy weights).
-Optional regularities, kept only when the robust residual grows by less than 10 % +
-0.1 % of depth: floors and ceilings level, same-height floors one level, walls
-vertical, walls snapped to the dominant direction (Manhattan, only when 60 % of wall
-support lies within 5° of it). The planes are rendered into every frame; a pixel takes
-its plane only where its own depth agrees (stereo within 2 %, monocular depth after one
-rescale per frame and plane within 4 %).
+`spacegen.planar` gives every wall face, ceiling and floor level one plane in the SfM
+world, for the splat's depth prior (`splat.planar_prior`) and for the navigation and
+opening stages. Each training frame is segmented (Mask2Former, ADE20K; labels cached in
+`depth/planar_labels/`) and each region gets per-frame RANSAC plane hypotheses. Up and
+the floor come from the scene frame (`scene_frame.run_frame`); hypotheses that face
+against their label by more than 20° are dropped. The floor is the frame's floor plane,
+supported by the floor hypotheses at its height. Walls are vertical by construction and
+take a direction: the Manhattan axes (voted from stereo/SfM-anchored fits, refined from
+the groups' own fits) when half the anchored support lies within 5° of them, otherwise
+their own angle group. Per direction and facing (the two faces of a wall face opposite
+ways), hypotheses are clustered by offset in units of their measurement noise (1.5 % of
+distance anchored, 3 % monocular-only) while their extents along the wall touch; a group
+weakly supported by stereo/SfM attaches to an overlapping strong one within 12 %. Each
+regularity (Manhattan axis, vertical, level ceiling) is kept only when the robust
+residual grows by less than 10 % + 0.1 % of depth over the free fit. Extents follow the
+evidence (occupancy grid), not its convex hull. The planes are rendered into every
+frame; a pixel takes its plane only where its own depth agrees (stereo within 2 %,
+monocular depth after one rescale per frame and plane within 4 %).
 
 Outputs (`depth/planar/`): `<stem>.npz` with `inverse` (float32 inverse z-depth, SfM
 units, 0 off planes), `planar` (bool) and `plane` (int16 world plane id, −1 none) — the
