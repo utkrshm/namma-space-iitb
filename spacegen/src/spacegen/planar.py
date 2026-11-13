@@ -528,7 +528,10 @@ class WorldSettings:
     fused: bool = True  # evidence from `spacegen.depth_fusion` (else stereo / mono files)
     erode: int = 1  # label border (pixels) without a target: segmentation is unsure there
     fill: int = 4  # pixels without depth take the plane this close to agreeing ones
-    stereo_rel: float = 0.03  # a pixel's stereo-backed depth must lie this close to its plane
+    # A pixel's stereo-backed depth must lie this close to its plane (vyas: 3 % → 63 %,
+    # 5 % → 74 % of labelled pixels; relief nearer than 5 % of the distance, about 12 cm
+    # at 2.5 m, is flattened)
+    stereo_rel: float = 0.05
     mono_rel: float = 0.03  # ... or its monocular depth, rescaled per frame and plane,
     mono_blank_rel: float = 0.05  # ... this plus this × its textureless weight
     # A frame's depth is off by a few % as a whole (MVSAnywhere too: median 2.8 %, p90
