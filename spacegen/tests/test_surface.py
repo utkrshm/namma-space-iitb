@@ -285,7 +285,7 @@ def test_depth_spread_collapses_two_layers(tmp_path):
         return metrics["val"]["psnr"], *wall_geometry(model, cameras, val)
 
     off = run("off")
-    on = run("on", depth_spread_weight=10.0, depth_spread_start=0.0)
+    on = run("on", depth_spread_weight=1.0, depth_spread_start=0.0)
     psnr_off, rms_off, _, spread_off = off
     psnr_on, rms_on, _, spread_on = on
     assert spread_on < 0.6 * spread_off, (on, off)

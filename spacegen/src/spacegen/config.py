@@ -220,8 +220,8 @@ class SplatConfig:
     # Rendered disc normal against the normal of the rendered depth (2DGS consistency).
     depth_normal_weight: float = 0.0
     depth_normal_start: float = 0.3
-    # Variance of the centre depths along each ray, relative to depth² (one surface per
-    # pixel instead of semi-transparent layers).
+    # Standard deviation of the centre depths along each ray, relative to depth (one
+    # surface per pixel instead of semi-transparent layers).
     depth_spread_weight: float = 0.0
     depth_spread_start: float = 0.1
     surface_ramp: float = 0.1

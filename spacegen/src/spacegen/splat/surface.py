@@ -15,8 +15,9 @@ depth, and normals exist only as finite differences of that depth. The terms her
   could never do;
 - ``depth_normal_loss``: rendered normal against the normal of the rendered depth
   (2DGS's consistency term), on every pixel the render covers;
-- ``depth_spread_loss``: variance of the centre depths along each pixel's ray,
-  E[z²] − E[z]², relative to depth²: zero for one surface, large for layers or floaters.
+- ``depth_spread_loss``: standard deviation of the centre depths along each pixel's
+  ray, from E[z²] − E[z]², relative to depth: zero for one surface, large for layers or
+  floaters.
 
 Conventions: camera frame is OpenCV (x right, y down, z forward), z-depth in world (SfM)
 units; normals are unit vectors in the camera frame facing the camera, as
@@ -32,6 +33,9 @@ import torch
 import torch.nn.functional as F
 
 from ..depth import depth_normals
+
+# Smooths the square root of the depth spread near zero (relative standard deviation).
+SPREAD_EPSILON = 1e-3
 
 
 class Surface(typing.NamedTuple):
@@ -128,12 +132,19 @@ def depth_normal_loss(surface: Surface, intrinsics: torch.Tensor) -> torch.Tenso
 
 
 def depth_spread_loss(surface: Surface) -> torch.Tensor:
-    """Alpha-weighted mean over pixels of Var(centre depth along the ray) / depth²
-    (variance from the rendered z and z² channels). One opaque surface scores 0; a
-    semi-transparent layer at 10% of the depth in front of a wall scores up to 0.0025."""
+    """Alpha-weighted mean over pixels of the relative standard deviation of the centre
+    depths along the ray, sqrt(Var(z)) / depth, from the rendered z and z² channels
+    (minus its value at zero spread). One opaque surface scores 0; a half-transparent
+    layer 10% of the depth in front of a wall about 0.05.
+
+    The standard deviation, not the variance: the variance grows with the square of a
+    separation, and on a real room (a near floater over a far wall) it ran away within
+    a few hundred steps and wiped out the geometry (m-block probe, weight 10).
+    """
     variance = (surface.depth_squared - surface.depth.square()).clamp_min(0)
     relative = variance / surface.depth.detach().square().clamp_min(1e-12)
-    return (relative * surface.alpha.detach()).mean()
+    spread = (relative + SPREAD_EPSILON**2).sqrt() - SPREAD_EPSILON
+    return (spread * surface.alpha.detach()).mean()
 
 
 def downsampled_normals(surface: Surface, size: tuple[int, int]) -> torch.Tensor:

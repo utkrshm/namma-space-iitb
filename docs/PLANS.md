@@ -23,7 +23,7 @@ Record substantive decisions and their implementation steps here before executio
   shortest axis gets a gradient), one extra rasterisation per step with per-Gaussian
   features (disc normal = shortest axis flipped to the camera, and z²) blended with the
   colour weights (`render_surface`), depth–normal consistency on every covered pixel
-  (`depth_normal_weight`), depth spread Var(z)/z² along the ray (`depth_spread_weight`),
+  (`depth_normal_weight`), depth spread std(z)/z along the ray (`depth_spread_weight`),
   and the normal prior compared with the rendered disc normals (`normal_prior_target`
   = gaussian | both | depth). Starts are shares of the run with a linear ramp. Smaller
   audit items as switches: `constant_trusted_prior` (#6), `textureless_relative` (#3,
