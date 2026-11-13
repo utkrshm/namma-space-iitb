@@ -154,6 +154,12 @@ class SplatConfig:
     bilateral_grid: tuple[int, ...] = ()
     bilateral_lr: float = 2e-3
     bilateral_tv_weight: float = 10.0
+    # The grid trained as in gsplat's example (`splat.train.Corrections`): total variation
+    # over every training image's grid each step at ``bilateral_tv_weight`` (not scaled by
+    # appearance_regularization, no L2), the grid held constant over its cells (one
+    # affine map per image) until the first full-resolution step, then its rate warmed
+    # up from 1% over 1000 steps and decayed to 1% at the end. False: the earlier rule.
+    bilateral_gsplat: bool = False
     # Depth prior: L1 between rendered and fitted metric inverse depth (relative to the
     # image's median), or a Pearson correlation for images without a fit. The weight
     # decays exponentially from the first value to the second over the whole run; it

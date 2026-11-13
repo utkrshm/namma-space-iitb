@@ -123,10 +123,14 @@ class Corrections(torch.nn.Module):
         delta[:3, 3] = self.pose[index, 6:]
         return base @ delta
 
-    def apply_colour(self, index: int, rgb: torch.Tensor) -> torch.Tensor:
-        if self.grid is None:
-            matrix = torch.eye(3, device=rgb.device) + self.colour[index, :9].view(3, 3)
-            return rgb @ matrix.T + self.colour[index, 9:]
+    def apply_colour(self, index: int, rgb: torch.Tensor, constant: bool = False) -> torch.Tensor:
+        """``rgb`` [H,W,3] through image ``index``'s colour map. ``constant`` uses the mean
+        of a grid's cells as one affine map, so every cell gets the same gradient and the
+        grid stays constant (the affine model) until it is let free."""
+        if self.grid is None or constant:
+            residual = self.colour[index] if self.grid is None else self.grid[index].mean((1, 2, 3))
+            matrix = torch.eye(3, device=rgb.device) + residual[:9].view(3, 3)
+            return rgb @ matrix.T + residual[9:]
         return bilateral_slice(self.grid[index], rgb)
 
     def colour_penalty(self, index: int, tv_weight: float) -> torch.Tensor:
@@ -136,6 +140,13 @@ class Corrections(torch.nn.Module):
         cell = self.grid[index]
         variation = sum(cell.diff(dim=d).square().mean() for d in (1, 2, 3))
         return cell.square().mean() + tv_weight * variation
+
+    def grid_variation(self, train: torch.Tensor) -> torch.Tensor:
+        """gsplat's bilateral-grid total variation over the ``train`` images' grids: per
+        grid axis (grey level, height, width), the mean squared difference of neighbouring
+        cells over all images and coefficients, summed over the axes."""
+        grids = self.grid[train]
+        return sum(grids.diff(dim=d).square().mean() for d in (2, 3, 4))
 
     @torch.no_grad()
     def centre(self, train: torch.Tensor) -> None:
@@ -837,6 +848,7 @@ def train_splat(
     pose_optimizer = torch.optim.Adam([corrections.pose], lr=config.pose_lr)
     colour_rate = config.bilateral_lr if corrections.grid is not None else config.appearance_lr
     colour_optimizer = torch.optim.Adam([corrections.colour_parameter], lr=colour_rate)
+    gsplat_grid = corrections.grid is not None and config.bilateral_gsplat
     decay = (config.means_lr_final / config.means_lr) ** (1 / config.steps)
     strategy = MCMCStrategy(
         cap_max=max(config.max_gaussians, model.count),
@@ -922,7 +934,8 @@ def train_splat(
         if config.random_background:
             rgb = rgb + (1 - alpha)[..., None] * torch.rand(3, device=device)
         if config.appearance:
-            rgb = corrections.apply_colour(index, rgb)
+            constant = gsplat_grid and step < grid_start(config)
+            rgb = corrections.apply_colour(index, rgb, constant)
         if masks is not None:
             rgb = hide_flagged(rgb, target, masks.get(index, device))
 
@@ -961,8 +974,12 @@ def train_splat(
                 config.depth_prior_weight * depth_loss + config.normal_prior_weight * normal_loss
             )
         if config.appearance:
-            penalty = corrections.colour_penalty(index, config.bilateral_tv_weight)
-            loss = loss + config.appearance_regularization * penalty
+            if gsplat_grid:
+                variation = corrections.grid_variation(train_tensor)
+                loss = loss + config.bilateral_tv_weight * variation
+            else:
+                penalty = corrections.colour_penalty(index, config.bilateral_tv_weight)
+                loss = loss + config.appearance_regularization * penalty
         loss.backward()
 
         for optimizer in optimizers.values():
@@ -975,6 +992,8 @@ def train_splat(
             pose_optimizer.step()
         pose_optimizer.zero_grad(set_to_none=True)
         if config.appearance:
+            if gsplat_grid:
+                colour_optimizer.param_groups[0]["lr"] = bilateral_rate(config, step)
             colour_optimizer.step()
             corrections.centre(train_tensor)
         colour_optimizer.zero_grad(set_to_none=True)
@@ -1072,6 +1091,24 @@ def train_splat(
     }
     write_json(metrics_path, metrics)
     return metrics
+
+
+def grid_start(config: SplatConfig) -> int:
+    """First step at full resolution (0 when the schedule never reaches it): with
+    ``bilateral_gsplat`` the grid is one affine map per image before it."""
+    return next((start for start, factor in config.resolution_schedule if factor == 1), 0)
+
+
+def bilateral_rate(config: SplatConfig, step: int) -> float:
+    """Grid learning rate with ``bilateral_gsplat``: the affine rate while the grid is held
+    constant, then gsplat's schedule from `grid_start`: linear warm-up from 1% over 1000
+    steps, times an exponential decay to 1% at the last step."""
+    start = grid_start(config)
+    if step < start:
+        return config.appearance_lr
+    since = step - start
+    warm_up = 0.01 + 0.99 * min(since / 1000, 1.0)
+    return config.bilateral_lr * warm_up * 0.01 ** (since / max(config.steps - start, 1))
 
 
 def _scale_unit(config: SplatConfig, camera_height, radius: float, log) -> float:
