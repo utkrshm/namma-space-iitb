@@ -1,5 +1,11 @@
 # Project plans
 
+## 18-11-26 01:58 IST — Validate DA3 inference and group isolation
+
+- **Status:** Experimental; no production change. Keep the separate `da3` project.
+- **Decision:** Record a real, single-reference historical-input replay and expose a nonvisual smoke script for repeatability. A root-level group with the historical requirements cannot coexist with unconditional production core dependencies in one uv lock, even if another group is declared conflicting; `--only-group` affects installation, not this resolution constraint.
+- **Rationale:** Preserve the requested unified core and historical DA3 stack instead of silently changing production dependencies or presenting a root group that does not resolve.
+
 ## 18-11-26 01:48:29 IST — Isolate experimental DA3 benchmark dependencies
 
 - **Status:** Experimental, at the user's request; no production backend change.

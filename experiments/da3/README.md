@@ -23,6 +23,15 @@ external checkout, not vendored or installed as a distribution; the DA3 CLI and
 other export modes are not covered. Some transitive versions differ from the
 historical [environment snapshot](da3_environment.txt).
 
+Consequently `uv run --group da3` at the repository root does **not** select
+this group. Use `uv run --project experiments/da3 --group da3` instead. A
+minimal uv 0.12.21 test with root `numpy>=2.4.6`, group `da3` containing
+`numpy==1.26.4`, and an explicit conflict between `da3` and `dev` failed at
+`uv lock`: the root requirement remains unconditional in the DA3 resolution
+fork. `--only-group da3` changes what is installed, not what can be locked.
+Moving the conflicting core dependencies to a selectable production group could
+enable a root group, but would change the requested unified core contract.
+
 From the repository root, with Python 3.11, uv, a CUDA-capable NVIDIA GPU and
 driver compatible with CUDA 12.1, supply an official Depth-Anything-3 checkout
 at commit `3d835ec1a5802d64a8b8b15f817a1ab54809bfe4`:
@@ -38,6 +47,40 @@ The `gsplat` warning from upstream is expected for this depth-only API import;
 3DGS rendering is not included. The model weights `depth-anything/DA3-BASE`
 must be available from Hugging Face or its cache. Licences and network access
 are the operator's responsibility.
+
+## Single-reference inference smoke check
+
+On 18 November 2026, the locked group loaded the actual local DA3-BASE snapshot
+`f4a6c9b3c95e41c82048423d3493a81ec3fa810e` and ran one pose-conditioned,
+nonmetric reference (`vyas_room_r2/00048`, six recorded source images) on an
+RTX A4000 with driver 535.309.01. The weights SHA-256 was
+`e01067dc1659613083d9145a9a2547ccdbe6ccbbf83c4fe7b3e8a4e2bdae78b5`;
+the clean official source checkout was at commit
+`3d835ec1a5802d64a8b8b15f817a1ab54809bfe4`. It exercised model construction, checkpoint
+loading, input processing, forward pass and prediction conversion. All seven
+raw depth maps and confidence maps were bitwise equal to the saved historical
+arrays (shape `[7, 504, 280]`); processed intrinsics also matched exactly.
+That confirms this specific replay, not the full benchmark, an independent
+accuracy measurement, or bitwise determinism on other systems. The GPU had no
+other compute job at the pre-run check. No extra rendering dependency was used.
+
+To replay with the historical raw record and source images available locally,
+set `DA3_REPO` as above and the paths below. `SMOKE_OUT` is overwritten; keep
+it under `outputs/` and distinct from the inputs. The snapshot directory must
+contain `config.json` and `model.safetensors`. The results are a JSON summary
+and raw prediction NPZ, not images.
+
+```sh
+export WP2_ROOT=/absolute/path/to/historical/wp2
+export SPACEGEN_RUNS=/absolute/path/to/existing/spacegen-runs
+export DA3_SNAPSHOT=/absolute/path/to/DA3-BASE/snapshot
+export SMOKE_OUT="$PWD/outputs/da3-smoke"
+PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 PYTHONPATH="$DA3_REPO/src" MPLCONFIGDIR="$SMOKE_OUT/mpl" uv run --project experiments/da3 --locked --group da3 python experiments/da3/smoke_inference.py
+```
+
+The defaults select that reference; optional `DA3_SCENE` and `DA3_STEM` choose
+another record in `$WP2_ROOT/da3_benchmark/`. Inputs must include its matching
+undistorted images and the saved raw arrays, camera matrices and source stems.
 
 ## Inputs and execution
 
