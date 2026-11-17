@@ -4,6 +4,8 @@ import builtins
 import importlib.util
 import io
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -25,6 +27,36 @@ spec = importlib.util.spec_from_file_location(
 )
 experiment = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(experiment)
+
+
+def test_input_roots_configure_all_runners(tmp_path):
+    scene_root = tmp_path / "scene inputs"
+    fresh_root = tmp_path / "fresh maps"
+    env = os.environ.copy()
+    env["STEREO_FIRST_INPUT_ROOT"] = str(scene_root)
+    env.pop("STEREO_FIRST_FRESH_ROOT", None)
+    code = (
+        f"import sys; sys.path[:] = {sys.path!r}; "
+        "import json, stereo_first_experiment as initial, "
+        "stereo_first_expanded as expanded, stereo_primary_independent as independent; "
+        "print(json.dumps([str(initial.ROOT), str(expanded.ROOT), "
+        "str(independent.ROOT), str(independent.FRESH)]))"
+    )
+
+    def roots():
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=ROOT,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return json.loads(result.stdout)
+
+    assert roots() == [str(scene_root)] * 3 + [str(scene_root / "r2/wp2/review_fix")]
+    env["STEREO_FIRST_FRESH_ROOT"] = str(fresh_root)
+    assert roots() == [str(scene_root)] * 3 + [str(fresh_root)]
 
 
 def test_grouped_holdout_and_real_stereo_primary():

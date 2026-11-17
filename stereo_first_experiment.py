@@ -7,6 +7,7 @@ also evaluates MVSAnywhere after auditing the camera-height normalization proven
 """
 
 import json
+import os
 from pathlib import Path
 
 import cv2
@@ -15,7 +16,11 @@ from spacegen.depth import fit_tilted_inverse_depth, observed_points, pixel_tilt
 from spacegen.depth_fusion import FusionSettings, fused_prior, textureless_map
 from spacegen.sfm import load_solution
 
-ROOT = Path("/home/utkarsh/namma-space-iitb-vyas/outputs/spacegen")
+ROOT = Path(
+    os.environ.get(
+        "STEREO_FIRST_INPUT_ROOT", "/home/utkarsh/namma-space-iitb-vyas/outputs/spacegen"
+    )
+).expanduser()
 OUT = Path(__file__).resolve().parent / "outputs/stereo-first-exp"
 SCENES = ("vyas_room_r2", "room_m_block_v4", "new_home_r2")
 

@@ -6,6 +6,10 @@ Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Tim
 
 ## Current Focus
 
+**18-11-26 portability:** all stereo-first runners accept a configurable scene root;
+the independent runner also accepts a separate fresh-artifact root. See
+[STEREO_FIRST.md](STEREO_FIRST.md) for commands, required layouts and caveats.
+
 **18-11-26 experimental decision:** retain monocular-guided fusion as the preferred
 working approach with Niantic MVSAnywhere as the main backend, not as a newly adopted
 production default. The user preferred the fused boundaries on two frames; this is not

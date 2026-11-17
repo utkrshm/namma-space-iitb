@@ -25,7 +25,7 @@ from spacegen.sfm import load_solution
 from stereo_first_experiment import OUT, ROOT, SCENES, cross_view, normal_scatter
 
 TARGET = OUT / "independent_v2"
-FRESH = ROOT / "r2/wp2/review_fix"
+FRESH = Path(os.environ.get("STEREO_FIRST_FRESH_ROOT", ROOT / "r2/wp2/review_fix")).expanduser()
 BACKENDS = {"mvs": "mvs", "mvsanywhere": "mvsa"}
 METHODS = ("raw", "mono_first", "independent")
 REGIONS = {

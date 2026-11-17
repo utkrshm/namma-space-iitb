@@ -1,5 +1,13 @@
 # Project plans
 
+## 18-11-26 02:00:35 IST — Make experiment inputs portable
+
+- Status: adopted. Allow the cached scene root and fresh MVSAnywhere artifact root to
+  be set independently through environment variables, retaining legacy defaults.
+- All three CPU runners share the scene root; the independent runner's fresh root
+  defaults beneath the configured scene root. Document layouts, commands, and the
+  no-metric-depth limitations. Keep generated and visual files outside version control.
+
 ## 18-11-26 01:44:17 IST — Retain monocular-guided fusion for exploration
 
 - Status: working experimental preference, not a change to the production default or
