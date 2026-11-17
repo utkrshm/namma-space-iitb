@@ -5,7 +5,7 @@ dining sections (≈180–215 s) were rotated ≈30° against the living room an
 through the TV wall; plain walls appeared twice. The stage reads an existing
 `section_alignment/` directory **read-only** and writes everything to a new directory.
 The decision record is in [PLANS.md](PLANS.md); the contracts are in
-[ARCHITECTURE.md](ARCHITECTURE.md#loop-closure-srcloop_closure) and
+[ARCHITECTURE.md](../ARCHITECTURE.md#loop-closure-srcloop_closure) and
 `src/loop_closure/contracts.py`.
 
 ## Setup
