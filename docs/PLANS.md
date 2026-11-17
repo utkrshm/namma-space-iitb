@@ -1,5 +1,11 @@
 # Project plans
 
+## 18-11-26 02:00:46 IST — Repair experimental benchmark inputs and provenance
+
+- **Status:** Adopted for the experimental DA3 branch after review; no production backend change.
+- **Decision:** Restore the tracked VGGT submodule mapping. Remove the obsolete cached MVSAnywhere arm from the superseded initial evaluator while retaining own-MVS results needed by the corrected verifier. Resolve Torch Hub checkpoints using its environment precedence and require both historical auxiliary weights when generating a manifest.
+- **Rationale:** Fresh inference must not depend on an unrelated old MVSAnywhere cache, and a provenance manifest must not silently omit the auxiliary model weights. The corrected three-way evaluator continues to use fresh MVSAnywhere outputs.
+
 ## 18-11-26 01:58 IST — Validate DA3 inference and group isolation
 
 - **Status:** Experimental; no production change. Keep the separate `da3` project.

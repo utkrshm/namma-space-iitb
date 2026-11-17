@@ -2,7 +2,7 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `18-11-26 01:58:35 IST`
+**Last updated:** `18-11-26 02:02:51 IST`
 
 ## Experimental DA3 comparison (18-11-26 01:48 IST)
 
@@ -14,6 +14,14 @@ reference was rerun on the GPU in the new group: raw depths and confidence for
 all seven views matched the stored arrays bitwise. The full benchmark was not
 rerun, and inputs, weights and artifacts are external.
 This is not a production backend change; see the report for measurement limits.
+
+**Review fixes (18-11-26):** restored the tracked VGGT submodule mapping;
+initial DA3 evaluation no longer requires old cached MVSAnywhere maps. A real
+12-reference Vyas run completed with that cache absent, and own-MVS cross-view
+statistics match the historical report. The manifest now locates and requires
+the auxiliary Torch Hub weights; both historical checkpoint hashes were checked.
+The initial two-arm metrics remain superseded; the full corrected three-scene
+comparison was not rerun.
 
 ## Dependency baseline
 

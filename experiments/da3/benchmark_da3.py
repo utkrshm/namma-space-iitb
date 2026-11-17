@@ -7,10 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pycolmap
-from depth_anything_3.api import DepthAnything3
 
-ROOT = Path(os.environ['SPACEGEN_RUNS'])
-OUT = Path(os.environ['WP2_ROOT']) / 'da3_benchmark'
 SCENES = ['vyas_room_r2', 'room_m_block_v4', 'new_home_r2']
 
 
@@ -35,7 +32,17 @@ def sample(depth, uv):
     return values
 
 
+def load_depth_maps(run, stem, da3_depth):
+    """Load the two historical scoring arms; fresh MVSAnywhere runs later."""
+    return {'da3': da3_depth,
+            'mvs': np.load(run / 'depth/mvs' / f'{stem}.npy').astype(np.float32)}
+
+
 def main():
+    from depth_anything_3.api import DepthAnything3
+
+    ROOT = Path(os.environ['SPACEGEN_RUNS'])
+    OUT = Path(os.environ['WP2_ROOT']) / 'da3_benchmark'
     OUT.mkdir(parents=True, exist_ok=True)
     model = DepthAnything3.from_pretrained('depth-anything/DA3-BASE').cuda().eval()
     summary = {}
@@ -107,14 +114,12 @@ def main():
                                 input_world_to_camera=np.stack(Es), input_K=np.array(Ks),
                                 processed_intrinsics=intr.numpy(), predicted_extrinsics=pred.extrinsics,
                                 calibration_scale=scale)
-            maps[idx] = {'da3': dm * scale,
-                         'mvs': np.load(run / 'depth/mvs' / f'{stem}.npy').astype(np.float32),
-                         'mvsa': np.load(run / 'depth/mvsa' / f'{stem}.npy').astype(np.float32)}
+            maps[idx] = load_depth_maps(run, stem, dm * scale)
             metadata.append({'index': idx, 'stem': str(stem), 'frame': frames[stem], 'sources': [str(stems[v]) for v in source],
                              'calibration_points': int(cal.sum()), 'scale': scale, 'seconds': elapsed})
             print(scene, stem, 'seconds', round(elapsed, 2), 'cal', int(cal.sum()), flush=True)
         results = {b: {'coverage': [], 'held': [], 'common_held': [], 'cross': [], 'cross_textureless': [],
-                       'cross_common': [], 'cross_common_textureless': []} for b in ('da3', 'mvs', 'mvsa')}
+                       'cross_common': [], 'cross_common_textureless': []} for b in ('da3', 'mvs')}
         common_coverage = []
         for idx in selected:
             ds = maps[idx]; ids, uv, z = observations[idx]

@@ -105,7 +105,11 @@ uv run --project experiments/da3 --group da3 python experiments/da3/prepare.py
 ```
 
 The first command performs real inference, downloads weights if absent, and
-writes historical (superseded) metrics alongside raw arrays. Alternatively,
+writes **superseded** DA3 / own-MVS metrics alongside raw arrays. Its common
+support now contains only those two arms: it does not read the old
+`depth/mvsa/*.npy` cache. These two-arm numbers do not reproduce the original
+three-arm table. The corrected comparison below uses fresh MVSAnywhere outputs.
+Alternatively,
 place a copy of the historical `da3_benchmark/` under `$WP2_ROOT` and start
 with `prepare.py`. Neither images nor model weights belong in Git.
 
@@ -126,6 +130,15 @@ uv run --project experiments/da3 --group da3 python experiments/da3/verify.py
 export DA3_CHECKPOINT=/absolute/path/to/DA3-BASE/model.safetensors
 uv run --project experiments/da3 --group da3 python experiments/da3/manifest.py
 ```
+
+Keep the same `XDG_CACHE_HOME` (or `TORCH_HOME`, if set) for MVSAnywhere
+inference and manifest generation: Torch Hub uses `$TORCH_HOME/hub` when set,
+otherwise `${XDG_CACHE_HOME:-$HOME/.cache}/torch/hub`. `manifest.py` hashes
+all `.pth` files in its `checkpoints/` directory and fails if the historical
+DINOv2 and ResNet checkpoint filenames are missing. The selected cache must be
+the one actually used by inference; changing these environment variables, or
+using `torch.hub.set_dir` inside another process, cannot be detected afterward.
+Do not treat a successful manifest as proof of model provenance by itself.
 
 The relocated `verify.py` was run read-only against all 36 historical reference
 artifacts with the new environment; it checks resize, scales, coverage, held-out
