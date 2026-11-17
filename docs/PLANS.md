@@ -1,5 +1,65 @@
 # Project plans
 
+## 18-11-26 01:44:17 IST — Retain monocular-guided fusion for exploration
+
+- Status: working experimental preference, not a change to the production default or
+  module contracts. Retain monocular-guided fusion with Niantic MVSAnywhere as the main
+  backend rather than adopting the independent stereo-first alternative at this time.
+- The user's visual preference on two frames favours the fused boundaries; it is not a
+  validation of general accuracy. Do not add an edge-aware step now: it adds complexity
+  and the existing fused boundaries are preferred. Revisit resizing later.
+- The comparisons are exploratory: held-out points are not independent of SfM and
+  precomputed stereo, cross-view and normal scores are proxies, and historical cached
+  MVSAnywhere provenance is not cryptographically verifiable. More varied scenes and
+  independent accuracy evidence are needed before a production decision.
+
+## 17-11-26 18:16:08 IST — Deduplicate and feather stereo completion
+
+- Status: adopted. Keep prior `independent/` artifacts as the flawed v1 baseline.
+- Deduplicate each camera/point track membership before splitting or evaluation. Replace
+  the hard 1% support switch with a continuous blend between the SfM-fitted fallback and
+  local stereo-conditioned mono completion. Add regression tests for duplicates and
+  support-transition continuity; rerun CPU comparisons in separate outputs.
+- Additionally compare the 12 fresh, independently generated MVSAnywhere reference
+  maps per scene on matched reference/target pairs at offset two, alongside own MVS and
+  cached Niantic on the same references. Use fresh stereo for both cross-view endpoints.
+  Fresh inference has no external metric-monocular input; its input-normalization SfM
+  tracks may overlap the evaluation split and must be disclosed.
+
+## 17-11-26 17:50:23 IST — Independent stereo-first experiment
+
+- Status: adopted; prior "stereo-first" is a shared-WP2-guide detail ablation.
+- Add a separate CPU-only experiment: start from raw stereo, build a locally fitted
+  relative-mono guide from stable stereo, retain trusted textured stereo, and use the
+  training-only SfM mono fit with low confidence when stereo support is inadequate.
+  Never use WP2 fusion output in the experimental method. Evaluate raw, WP2 and the
+  independent method using grouped-pixel held-out observations, dense, stereo-present,
+  gap and textureless masks and cross-view / normal-smoothness proxies. Preserve prior
+  artifacts; make their shared-guide dependency explicit. Keep metric monocular inputs
+  excluded and accurately document the limits of Python file-access checks.
+
+## 17-11-26 17:27:50 IST — Include cached MVSAnywhere and dense comparison
+
+- Status: adopted.
+- The earlier exclusion was overbroad: a camera-height prior is permitted by the user;
+  metric monocular depth or its scale estimates are not. Audit the actual historical
+  exporter, logs and scene-frame vote usage before accepting each cache. Keep experiment
+  reads of metric depth, its scale, saved alignment and scene-frame files forbidden.
+- Compare each backend separately with common support across its three methods and also
+  compare the two fused methods on their own common dense and textureless supports.
+  Preserve the original run, use more uniformly sampled adjacent pairs, and report that
+  historical job/cache provenance cannot be cryptographically established.
+
+## 17-11-26 — CPU-only stereo-first exploration (initial decision)
+
+Keep this experiment outside production modules. Use existing relative monocular and
+own-MVS maps in SfM units, fit the guide on a deterministic per-image subset of SfM
+observations, and evaluate the remaining observations. Compare stereo-primary depth
+against the existing mono-primary fusion and raw stereo, with common valid masks,
+coverage, cross-view disagreement and local normal scatter. Do not load metric depth,
+metric scale or the stored full-data monocular alignment. Existing MVSAnywhere exports
+were initially excluded pending a provenance audit; superseded by the decision above.
+
 Record substantive decisions and their implementation steps here before execution. Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Latest entries get recoreded first, stale entries come later.
 
 ## Entry format

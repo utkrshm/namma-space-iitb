@@ -6,6 +6,26 @@ Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Tim
 
 ## Current Focus
 
+**18-11-26 experimental decision:** retain monocular-guided fusion as the preferred
+working approach with Niantic MVSAnywhere as the main backend, not as a newly adopted
+production default. The user preferred the fused boundaries on two frames; this is not
+evidence of general accuracy. No edge-aware step is planned now due to complexity and
+that preference; resizing remains for later investigation. The stereo-first comparisons
+use SfM-dependent holdouts and proxy metrics, and historical MVSAnywhere cache
+provenance cannot be cryptographically established. Broader independent validation
+remains necessary. Visual scripts, tests and generated images remain under ignored
+`outputs/stereo-first-exp/`.
+
+**17-11-26 CPU exploratory run:** `stereo_primary_independent.py` compares raw cached
+own MVS and Niantic MVSAnywhere, WP2 fusion, and an independent raw-stereo-primary
+approach, using grouped-pixel SfM splits. Results, protocol and limitations are in
+`outputs/stereo-first-exp/independent/` (ignored generated artifacts). The prior
+`stereo_first_expanded.py` experiment was a shared-WP2-guide detail ablation, not an
+independent stereo-first pipeline; its artifacts remain in `expanded/`. Historical
+MVSAnywhere cache provenance indicates camera-height scaling, not a used metric-mono
+vote, but is not cryptographically verifiable. No production pipeline changes or GPU
+jobs were made.
+
 **Blocker (since 03-11-26 ~18:50 IST): the GPU is down.** `nvidia-smi` cannot get a
 device handle and CUDA finds no device; it needs an admin (reset, driver reload or a
 full power-off; see `outputs/automation/GPU_DOWN.md`). Everything below that needs the
