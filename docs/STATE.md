@@ -2,7 +2,31 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `13-11-26 23:59:00 IST`
+**Last updated:** `18-11-26 01:16:32 IST`
+
+## Dependency baseline
+
+The root project now installs the shared Torch/Torchvision, SciPy, LightGlue,
+Kornia, Hugging Face Hub, Transformers and setuptools stack as core dependencies.
+Feature-only extras remain for gsplat/PLY support, reconstruction utilities,
+Open3D, Viser and pycolmap. `spacegen` uses the same shared library ranges and
+retains its optional diffusion-fill extra. Both lockfiles resolve with all
+remaining extras and the dev group. The lock targets Linux CUDA 12.6 wheels;
+the machine's NVIDIA driver must be checked before running CUDA workloads.
+
+LightGlue upstream still declares `opencv-python`, so all-extras resolution
+includes it alongside `opencv-python-headless`; its upstream source is retained
+at the user's direction.
+
+## Challenge Status
+
+- **Round 1 (reconstruction and roaming):** submitted 31-10-26 from branch `r1-submission`
+  (commit `5814b19`). Results announced 10-11-26: **the team qualified for Round 2.**
+- **Round 2 (POIs and navigation):** in progress; submission due 30-11-26.
+- **Round 2 focus:** the reconstruction must now be *geometrically accurate* (true floor
+  plane, straight walls, correct obstacle positions, metric scale), since POIs, spatial
+  search and walkable floor paths are built on that geometry. Plans and documentation for
+  this will be updated separately.
 
 ## Current Focus
 

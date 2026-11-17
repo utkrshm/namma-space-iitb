@@ -1557,66 +1557,44 @@ source = { editable = "." }
 dependencies = [
     { name = "av", version = "18.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "av", version = "19.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "huggingface-hub" },
+    { name = "kornia" },
+    { name = "lightglue" },
     { name = "matplotlib" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "opencv-python-headless" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "setuptools" },
+    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torch", version = "2.14.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
+    { name = "torchvision", version = "0.29.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
+    { name = "torchvision", version = "0.29.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
+    { name = "transformers" },
 ]
 
 [package.optional-dependencies]
-alignment = [
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-floor = [
-    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torch", version = "2.14.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
-    { name = "torchvision", version = "0.29.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torchvision", version = "0.29.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
-    { name = "transformers" },
-]
 reconstruction = [
     { name = "einops" },
-    { name = "huggingface-hub" },
     { name = "pillow" },
     { name = "safetensors" },
-    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torch", version = "2.14.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
-]
-revisits = [
-    { name = "lightglue" },
-    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torch", version = "2.14.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
-    { name = "torchvision", version = "0.29.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torchvision", version = "0.29.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
-    { name = "transformers" },
 ]
 sfm = [
-    { name = "lightglue" },
     { name = "pycolmap" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torch", version = "2.14.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
-    { name = "torchvision", version = "0.29.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torchvision", version = "0.29.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
-    { name = "transformers" },
 ]
 splatting = [
     { name = "gsplat" },
     { name = "plyfile" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torch", version = "2.14.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
+]
+splatting-server = [
+    { name = "gsplat" },
+    { name = "plyfile" },
+    { name = "viser" },
 ]
 splatting-viewer = [
     { name = "gsplat" },
     { name = "plyfile" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
-    { name = "torch", version = "2.14.1+cu126", source = { registry = "https://download.pytorch.org/whl/cu126" }, marker = "sys_platform == 'linux'" },
     { name = "viser" },
 ]
 viewer = [
@@ -1634,43 +1612,29 @@ requires-dist = [
     { name = "av", specifier = ">=18.1.0" },
     { name = "einops", marker = "extra == 'reconstruction'", specifier = ">=0.8" },
     { name = "gsplat", marker = "extra == 'splatting'", specifier = "==1.5.3" },
-    { name = "huggingface-hub", marker = "extra == 'reconstruction'", specifier = ">=0.34" },
-    { name = "lightglue", marker = "extra == 'revisits'", git = "https://github.com/cvg/LightGlue" },
-    { name = "lightglue", marker = "extra == 'sfm'", git = "https://github.com/cvg/LightGlue" },
+    { name = "huggingface-hub", specifier = ">=0.34" },
+    { name = "kornia", specifier = ">=0.8" },
+    { name = "lightglue", git = "https://github.com/cvg/LightGlue" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "namma-space-iitb", extras = ["splatting"], marker = "extra == 'splatting-viewer'" },
-    { name = "numpy", specifier = ">=2.4.6" },
+    { name = "namma-space-iitb", extras = ["splatting-viewer"], marker = "extra == 'splatting-server'" },
+    { name = "numpy", specifier = ">=2.4.6,<3" },
     { name = "open3d", marker = "extra == 'viewer'", specifier = ">=0.19" },
-    { name = "opencv-python-headless", specifier = ">=5.0.0.93" },
+    { name = "opencv-python-headless", specifier = ">=5.0.0.93,<6" },
     { name = "pillow", marker = "extra == 'reconstruction'", specifier = ">=10" },
     { name = "plyfile", marker = "extra == 'splatting'", specifier = ">=1.1,<2" },
     { name = "pycolmap", marker = "extra == 'sfm'", specifier = ">=3.12" },
     { name = "safetensors", marker = "extra == 'reconstruction'", specifier = ">=0.5" },
-    { name = "scipy", marker = "extra == 'alignment'", specifier = ">=1.14" },
-    { name = "scipy", marker = "extra == 'sfm'", specifier = ">=1.14" },
-    { name = "scipy", marker = "extra == 'splatting'", specifier = ">=1.14,<2" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'floor'", specifier = ">=2.14.1", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'reconstruction'", specifier = ">=2.14.1", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'revisits'", specifier = ">=2.14.1", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'sfm'", specifier = ">=2.14.1", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'splatting'", specifier = ">=2.4,<3", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torch", marker = "sys_platform != 'linux' and extra == 'floor'", specifier = ">=2.14.1" },
-    { name = "torch", marker = "sys_platform != 'linux' and extra == 'reconstruction'", specifier = ">=2.14.1" },
-    { name = "torch", marker = "sys_platform != 'linux' and extra == 'revisits'", specifier = ">=2.14.1" },
-    { name = "torch", marker = "sys_platform != 'linux' and extra == 'sfm'", specifier = ">=2.14.1" },
-    { name = "torch", marker = "sys_platform != 'linux' and extra == 'splatting'", specifier = ">=2.4,<3" },
-    { name = "torchvision", marker = "sys_platform == 'linux' and extra == 'floor'", specifier = ">=0.29.1", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torchvision", marker = "sys_platform == 'linux' and extra == 'revisits'", specifier = ">=0.29.1", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torchvision", marker = "sys_platform == 'linux' and extra == 'sfm'", specifier = ">=0.29.1", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torchvision", marker = "sys_platform != 'linux' and extra == 'floor'", specifier = ">=0.29.1" },
-    { name = "torchvision", marker = "sys_platform != 'linux' and extra == 'revisits'", specifier = ">=0.29.1" },
-    { name = "torchvision", marker = "sys_platform != 'linux' and extra == 'sfm'", specifier = ">=0.29.1" },
-    { name = "transformers", marker = "extra == 'floor'", specifier = ">=5.20.2" },
-    { name = "transformers", marker = "extra == 'revisits'", specifier = ">=5.20.2" },
-    { name = "transformers", marker = "extra == 'sfm'", specifier = ">=5.20.2" },
+    { name = "scipy", specifier = ">=1.14,<2" },
+    { name = "setuptools", specifier = ">=75,<81" },
+    { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.14.1,<2.15" },
+    { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.14.1,<2.15", index = "https://download.pytorch.org/whl/cu126" },
+    { name = "torchvision", marker = "sys_platform != 'linux'", specifier = ">=0.29.1,<0.30" },
+    { name = "torchvision", marker = "sys_platform == 'linux'", specifier = ">=0.29.1,<0.30", index = "https://download.pytorch.org/whl/cu126" },
+    { name = "transformers", specifier = ">=5.20.2" },
     { name = "viser", marker = "extra == 'splatting-viewer'", specifier = ">=1.0,<2" },
 ]
-provides-extras = ["splatting", "splatting-viewer", "alignment", "floor", "reconstruction", "viewer", "sfm", "revisits"]
+provides-extras = ["splatting", "splatting-viewer", "splatting-server", "reconstruction", "viewer", "sfm"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3160,11 +3124,11 @@ wheels = [
 
 [[package]]
 name = "setuptools"
-version = "84.2.0"
+version = "80.10.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/63/40/e2c41d00a4bfea5548c31420a74c6cf149cc0e7c36b45c4c82202ce867aa/setuptools-84.2.0.tar.gz", hash = "sha256:6f445ca2ce864605f81e223f262b4c94ffcb9a4a63473bae0ed7be5aab0291da", size = 1227656, upload-time = "2026-10-19T20:38:03.407Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/76/95/faf61eb8363f26aa7e1d762267a8d602a1b26d4f3a1e758e92cb3cb8b054/setuptools-80.10.2.tar.gz", hash = "sha256:8b0e9d10c784bf7d262c4e5ec5d4ec94127ce206e8738f29a437945fbc219b70", size = 1200343, upload-time = "2026-01-25T22:38:17.252Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/a2/2e1af99d56c8145aa69496026c7e5fd7b6ec759b500c3ad697e2062832dc/setuptools-84.2.0-py3-none-any.whl", hash = "sha256:8cc107ac7a403105dc8d6477664171f36135fab26adf8b5e0edaebc313f39b21", size = 875816, upload-time = "2026-10-19T20:38:01.629Z" },
+    { url = "https://files.pythonhosted.org/packages/94/b8/f1f62a5e3c0ad2ff1d189590bfa4c46b4f3b6e49cef6f26c6ee4e575394d/setuptools-80.10.2-py3-none-any.whl", hash = "sha256:95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173", size = 1064234, upload-time = "2026-01-25T22:38:15.216Z" },
 ]
 
 [[package]]

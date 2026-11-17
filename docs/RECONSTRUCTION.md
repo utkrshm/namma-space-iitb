@@ -49,7 +49,7 @@ the system CUDA version displayed by `nvidia-smi` need not equal the wheel runti
 To retain all pipeline dependencies in one environment:
 
 ```sh
-uv sync --extra revisits --extra reconstruction --extra viewer --group dev
+uv sync --extra reconstruction --extra viewer --group dev
 ```
 
 Weights for `facebook/VGGT-1B` download on the first `load()` or `predict()` call.
@@ -120,7 +120,7 @@ It preserves the original files and point count, RGB, confidence, frame indices
 and model-pixel identities. Install its semantic-model and Open3D dependencies:
 
 ```sh
-uv sync --extra revisits --extra reconstruction --extra viewer --extra floor --group dev
+uv sync --extra reconstruction --extra viewer --group dev
 ```
 
 The implementation in `src/reconstruction/floor.py`:
@@ -231,7 +231,7 @@ multi-view geometry correction are deferred.
 Retain the installed pipeline extras and add the numerical solver:
 
 ```sh
-uv sync --extra alignment --extra reconstruction --extra viewer --extra revisits --extra floor --group dev
+uv sync --extra reconstruction --extra viewer --group dev
 ```
 
 The initial experiment inferred six 36-frame sections at 518×518, with 11 shared

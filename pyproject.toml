@@ -6,9 +6,17 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "av>=18.1.0",
+    "huggingface-hub>=0.34",
+    "kornia>=0.8",
+    "lightglue",
     "matplotlib>=3.11.2",
-    "numpy>=2.4.6",
-    "opencv-python-headless>=5.0.0.93",
+    "numpy>=2.4.6,<3",
+    "opencv-python-headless>=5.0.0.93,<6",
+    "scipy>=1.14,<2",
+    "setuptools>=75,<81",
+    "torch>=2.14.1,<2.15",
+    "torchvision>=0.29.1,<0.30",
+    "transformers>=5.20.2",
 ]
 
 [build-system]
@@ -31,45 +39,25 @@ namma-view-splat = "src.splatting.viewer:main"
 [project.optional-dependencies]
 splatting = [
     "gsplat==1.5.3",
-    "torch>=2.4,<3",
-    "scipy>=1.14,<2",
     "plyfile>=1.1,<2",
 ]
 splatting-viewer = [
     "namma-space-iitb[splatting]",
     "viser>=1.0,<2",
 ]
-alignment = [
-    "scipy>=1.14",
-]
-floor = [
-    "torch>=2.14.1",
-    "torchvision>=0.29.1",
-    "transformers>=5.20.2",
+splatting-server = [
+    "namma-space-iitb[splatting-viewer]",
 ]
 reconstruction = [
     "einops>=0.8",
-    "huggingface-hub>=0.34",
     "pillow>=10",
     "safetensors>=0.5",
-    "torch>=2.14.1",
 ]
 viewer = [
     "open3d>=0.19",
 ]
 sfm = [
     "pycolmap>=3.12",
-    "lightglue",
-    "torch>=2.14.1",
-    "torchvision>=0.29.1",
-    "transformers>=5.20.2",
-    "scipy>=1.14",
-]
-revisits = [
-    "lightglue",
-    "torch>=2.14.1",
-    "torchvision>=0.29.1",
-    "transformers>=5.20.2",
 ]
 
 [tool.pytest.ini_options]

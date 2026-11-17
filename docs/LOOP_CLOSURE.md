@@ -11,7 +11,7 @@ The decision record is in [PLANS.md](PLANS.md); the contracts are in
 ## Setup
 
 ```sh
-uv sync --extra alignment --extra reconstruction --extra viewer --extra revisits --extra floor --group dev
+uv sync --extra reconstruction --extra viewer --group dev
 ```
 
 It needs the cached Hugging Face weights `facebook/VGGT-1B` and `facebook/dinov2-base`,
