@@ -2,7 +2,7 @@
 
 Preprocessing turns continuous smartphone video and optional patch clips into a
 model-independent image package. It does not estimate poses, metric scale or depth.
-See [the architecture contract](ARCHITECTURE.md#2-video-ingestion-and-preprocessing).
+See [the architecture contract](../ARCHITECTURE.md#2-video-ingestion-and-preprocessing).
 
 ## Commands
 

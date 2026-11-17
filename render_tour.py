@@ -1,4 +1,4 @@
-"""Render a video tour of a whole splat (build-up, cut-away orbit, rooms, walkthrough); see docs/SPLATTING.md."""
+"""Render a video tour of a whole splat (build-up, cut-away orbit, rooms, walkthrough); see docs/Reconstruction (R1)/SPLATTING.md."""
 
 from src.splatting.tour import main
 
