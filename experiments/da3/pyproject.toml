@@ -1,0 +1,37 @@
+[project]
+name = "namma-da3-benchmark"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = []
+
+[dependency-groups]
+da3 = [
+    "addict==2.4.0",
+    "easydict==1.14",
+    "numpy==1.26.4",
+    "opencv-python-headless==4.11.0.86",
+    "torch==2.5.1",
+    "torchvision==0.20.1",
+    "einops==0.8.2",
+    "huggingface-hub==2.4.0",
+    "imageio==2.38.2",
+    "trimesh==5.2.1",
+    "omegaconf==2.4.0",
+    "evo==1.38.1",
+    "e3nn==0.6.0",
+    "moviepy==1.0.3",
+    "plyfile==1.1.3",
+    "pillow-heif==1.8.1",
+    "safetensors==0.8.0",
+    "pycolmap==4.2.1",
+    "matplotlib==3.11.2",
+]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu121", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu121", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu121"
+url = "https://download.pytorch.org/whl/cu121"
+explicit = true

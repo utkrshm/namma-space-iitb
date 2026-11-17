@@ -2,7 +2,16 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `18-11-26 01:16:32 IST`
+**Last updated:** `18-11-26 01:48:29 IST`
+
+## Experimental DA3 comparison (18-11-26 01:48 IST)
+
+The corrected DA3 / own MVS / fresh MVSAnywhere report and nonvisual scripts are
+archived under [experiments/da3](../experiments/da3/README.md), with an isolated
+uv `da3` group. The group synced and the real DA3 API imported; relocated
+verification passed against 36 historical references. Full inference was not
+rerun in the new environment, and inputs, weights and artifacts are external.
+This is not a production backend change; see the report for measurement limits.
 
 ## Dependency baseline
 

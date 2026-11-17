@@ -1,5 +1,12 @@
 # Project plans
 
+## 18-11-26 01:48:29 IST — Isolate experimental DA3 benchmark dependencies
+
+- **Status:** Experimental, at the user's request; no production backend change.
+- **Decision:** Use a separate uv project with a `da3` dependency group for the historical NumPy 1 / CUDA 12.1 DA3 environment, while keeping the unified root and spacegen stacks intact. Use a pinned external official DA3 checkout, rather than installing its full upstream dependency list, which includes optional heavyweight components.
+- **Rationale:** DA3's upstream NumPy <2 requirement conflicts with the root and spacegen core NumPy >=2.4.6; uv conflict groups cannot make incompatible core requirements optional. The original benchmark also used Torch 2.5.1, not the unified production version. Separation makes that difference explicit.
+- **Verification:** Lock and sync the experimental group, import the real DA3 API, and retain the corrected benchmark methodology, its provenance and limitations without committing outputs or generated images.
+
 ## 18-11-26 01:16:32 IST — Promote shared ML stack to core dependencies
 
 - **Status:** Adopted at the user's request.
