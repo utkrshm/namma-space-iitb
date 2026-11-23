@@ -82,8 +82,11 @@ refinement = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-markers = ["cuda: real gsplat rendering/training tests requiring CUDA on the development server"]
+testpaths = ["tests", "evaluation"]
+markers = [
+    "cuda: real gsplat rendering/training tests requiring CUDA on the development server",
+    "real_artifacts: integration test requiring external captures or saved model outputs",
+]
 
 [tool.ruff]
 line-length = 100
@@ -98,7 +101,12 @@ url = "https://download.pytorch.org/whl/cu121"
 explicit = true
 
 [tool.uv]
-conflicts = [[{ extra = "splatting-server" }, { extra = "revisits" }]]
+conflicts = [
+    [{ extra = "splatting-server" }, { extra = "floor" }],
+    [{ extra = "splatting-server" }, { extra = "reconstruction" }],
+    [{ extra = "splatting-server" }, { extra = "sfm" }],
+    [{ extra = "splatting-server" }, { extra = "revisits" }],
+]
 
 [dependency-groups]
 dev = [
