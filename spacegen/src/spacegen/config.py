@@ -183,16 +183,11 @@ class SplatConfig:
     # plane stays the target there; 0 gives every plane pixel the plane.
     planar_world: bool = True
     planar_keep_stereo: float = 0.005
-    # Depth fusion (`spacegen.depth_fusion`): the depth and normal priors and the stereo
-    # seed points come from one fused map per image (monocular shape fitted to stereo in
-    # a sliding window, raw stereo only on textured pixels, stereo dropped at depth
-    # edges), weighted by its confidence, with the normal prior on wherever the target is
-    # valid. False restores the old prior (stereo pixels at full weight and without a
-    # normal prior, fitted monocular depth elsewhere, own MVS seeds).
+    # WP3 requires the raw MVSAnywhere prior with stereo-first gap filling.
+    # False is rejected by splat training rather than selecting the old prior.
     depth_fusion: bool = True
-    # Stereo depth for the fusion: "mvs" (own plane sweep, depth/mvs), "mvsanywhere"
-    # (depth/mvsa, from scripts/mvsanywhere_*.py; non-commercial weights), "auto"
-    # (MVSAnywhere where it has the image, else own MVS) or "none" (monocular only).
+    # WP3 accepts "auto" (compatibility alias) or "mvsanywhere"; both use only
+    # depth/mvsa. Other values are rejected by training.
     stereo_source: str = "auto"
     # Pixels at or above this level in a channel are clipped by the sensor (blown-out
     # windows); there the render is only penalized for being darker. Above 1 disables.

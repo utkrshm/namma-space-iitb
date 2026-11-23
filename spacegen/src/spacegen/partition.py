@@ -91,15 +91,15 @@ def block_cameras(solution: Solution, labels: np.ndarray, train: list[int], over
 OCCLUSION_MARGIN = 1.05
 
 
-def surface_maps(depth_dir, image_paths, cameras, device, long_side: int = 128):
+def surface_maps(depth_dir, image_paths, cameras, device, long_side: int = 128, *, fusion=None):
     """Per camera, its nearest surface as inverse depth on a small grid [C,h,w] (0 where
-    unknown), from the training depth priors (MVS, else fitted monocular depth); None
-    without any."""
+    unknown), from the training depth priors; None without any. ``fusion="splat"``
+    uses WP3's raw MVSAnywhere and approved fallback. None retains the legacy prior."""
     from .splat.train import Priors
 
     if depth_dir is None:
         return None
-    priors = Priors(depth_dir, image_paths)
+    priors = Priors(depth_dir, image_paths, fusion=fusion)
     width, height = cameras[0].width, cameras[0].height
     size = (
         max(1, round(long_side * height / max(width, height))),
@@ -171,6 +171,8 @@ def train_in_blocks(
     device,
     log,
     reflectors=None,
+    *,
+    fusion=None,
 ):
     final = output / "splat"
     if (final / "metrics.json").exists():
@@ -214,11 +216,14 @@ def train_in_blocks(
         torch.cuda.empty_cache()
 
     merged_path = folder / "merged.ply"
-    if not merged_path.exists():
+    # An older merged PLY may have been assigned using legacy depth targets.
+    if fusion == "splat" or not merged_path.exists():
         parts = []
         surfaces = None
         if config.partition.occlusion_merge:
-            surfaces = surface_maps(depth_dir, solution.image_paths, solution.cameras, device)
+            surfaces = surface_maps(
+                depth_dir, solution.image_paths, solution.cameras, device, fusion=fusion
+            )
         for number in range(len(blocks)):
             model = load_ply(folder / str(number) / "scene.ply", device)
             owner = visibility_owner(

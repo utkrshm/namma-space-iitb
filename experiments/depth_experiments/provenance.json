@@ -1,0 +1,289 @@
+{
+  "sources": [
+    {
+      "destination": "stereo/stereo_first_experiment.py",
+      "source": "stereo_first_experiment.py",
+      "revision": "c350b93b25dc84374569298cff05a86c3beda58d",
+      "source_sha256": "b3316d25f6541e76b0742a621da3e4c7ae2fe845c6b42248c55ccc755bf634fd"
+    },
+    {
+      "destination": "stereo/stereo_first_expanded.py",
+      "source": "stereo_first_expanded.py",
+      "revision": "c350b93b25dc84374569298cff05a86c3beda58d",
+      "source_sha256": "8349ef9c6147e6fa41c94d44ae7c2ae4eb030889ce1cc5cce1fc81495036c59c"
+    },
+    {
+      "destination": "stereo/stereo_primary_independent.py",
+      "source": "stereo_primary_independent.py",
+      "revision": "c350b93b25dc84374569298cff05a86c3beda58d",
+      "source_sha256": "4f88215ca8cb285e0f3dec318113d05dfe42bdae0a39d46826462bc7feb59903"
+    },
+    {
+      "destination": "stereo/tests/test_stereo_first_experiment.py",
+      "source": "tests/test_stereo_first_experiment.py",
+      "revision": "c350b93b25dc84374569298cff05a86c3beda58d",
+      "source_sha256": "d4285a2f5f353ca7838b143bc675a6564747d0c7c5e330e1a1e6e3e27a60eaf7"
+    },
+    {
+      "destination": "stereo/tests/test_stereo_primary_independent.py",
+      "source": "tests/test_stereo_primary_independent.py",
+      "revision": "c350b93b25dc84374569298cff05a86c3beda58d",
+      "source_sha256": "552fb4bcf48d85b5815c3438bd7a02e8557566b3dddc937fa07655702aea2d3e"
+    },
+    {
+      "destination": "da3/benchmark_da3.py",
+      "source": "experiments/da3/benchmark_da3.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "85ef8a0a08f4b3f96f20eba8512d252ecd4fd13b7134e5210ee296ce173ce1bf"
+    },
+    {
+      "destination": "da3/infer_mvsa.py",
+      "source": "experiments/da3/infer_mvsa.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "1ec5272fdde1c517c2107197b2e496130df83a4eb5b896c139cdefd2a1a7e46a"
+    },
+    {
+      "destination": "da3/manifest.py",
+      "source": "experiments/da3/manifest.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "16aa1b8fc7b2b9e4a660157f64ad22121e964c2d1c775765887729d8ae527fc7"
+    },
+    {
+      "destination": "da3/prepare.py",
+      "source": "experiments/da3/prepare.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "e28f16f454873615f43211738d3e8d29585e54c01cec9dffc05c173a985b7fc7"
+    },
+    {
+      "destination": "da3/recompute.py",
+      "source": "experiments/da3/recompute.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "c10b7ed482311b45c94ec15d9170ffc734332757fe2dd105ad74f41be3c03a5e"
+    },
+    {
+      "destination": "da3/smoke_inference.py",
+      "source": "experiments/da3/smoke_inference.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "2aa22e005f11feef3ba5b6cdc1996eb5fc1787a65ae2cd885c990415ed7f4b2a"
+    },
+    {
+      "destination": "da3/verify.py",
+      "source": "experiments/da3/verify.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "43ab99753b970c995d7472fdaf4f2b8c840108c30ed82840e6ca37c1edcc0759"
+    },
+    {
+      "destination": "da3/pyproject.toml",
+      "source": "experiments/da3/pyproject.toml",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "42db5e75595c538262094769186ca9cfa3f837106e1490c2e74ba60508ca0478"
+    },
+    {
+      "destination": "da3/uv.lock",
+      "source": "experiments/da3/uv.lock",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "a3874e3d3f3e485d4bc413c3d92b56031bb28c10832c32df8d2f3717892df20a"
+    },
+    {
+      "destination": "da3/da3_environment.txt",
+      "source": "experiments/da3/da3_environment.txt",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "3af72334272d761f0bfcb586172ff61755eff83fa46a59cdebb3dabd95197f91"
+    },
+    {
+      "destination": "da3/mvsa_environment.txt",
+      "source": "experiments/da3/mvsa_environment.txt",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "2158461204891461d2046b2647c0fb131454212dbd0c1943cb2adf64fa7281aa"
+    },
+    {
+      "destination": "da3/niantic_revision.txt",
+      "source": "experiments/da3/niantic_revision.txt",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "ef5a964c668863c3d0a05b909e10b48099ea9259aedc5bb40156eb02daf0a59e"
+    },
+    {
+      "destination": "da3/sha256.txt",
+      "source": "experiments/da3/sha256.txt",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "6523e23828d278a4d8b29f583cbc8ea50556a3b4992e46df07d04100bb20f5f7"
+    },
+    {
+      "destination": "da3/tests/test_da3_experiment.py",
+      "source": "tests/test_da3_experiment.py",
+      "revision": "988b61611900dda684f30e0856197838518ceb28",
+      "source_sha256": "dbb87c5985900311574f00d8bff65bc27dd72048d8f1dd084f712d1b774b1af8"
+    },
+    {
+      "destination": "coffee_room/evaluate.py",
+      "source": "evaluation/evaluate.py",
+      "revision": null,
+      "source_sha256": "ea1cbf2d97aee5477564bf155f3b0f9f94417cd30a4bd32cb576de0a2bc89def"
+    },
+    {
+      "destination": "coffee_room/test_evaluate.py",
+      "source": "evaluation/test_evaluate.py",
+      "revision": null,
+      "source_sha256": "99d839283cd800cae9bb9bb945b344ef0513ac052cf1df12691fd52ee529ba14"
+    },
+    {
+      "destination": "coffee_room/paths.py",
+      "source": "evaluation/paths.py",
+      "revision": null,
+      "source_sha256": "3f9d66c29ba4cb9601d32ac944b76986fa2d5f08efb7a61c6681079c684244ad"
+    },
+    {
+      "destination": "coffee_room/pipeline.py",
+      "source": "evaluation/pipeline.py",
+      "revision": null,
+      "source_sha256": "c28960d30a4209af534fac86a1a1d3ee9f0c17570e3e41082f5880d9d8a929ce"
+    },
+    {
+      "destination": "coffee_room/pipeline_partial.py",
+      "source": "evaluation/pipeline_partial.py",
+      "revision": null,
+      "source_sha256": "03d695c862796a7c62d7e0a33ac5fdd53655b5b5eb74ba7e501ffb1ed44d0017"
+    },
+    {
+      "destination": "coffee_room/pipeline_mvsa.py",
+      "source": "evaluation/pipeline_mvsa.py",
+      "revision": null,
+      "source_sha256": "203fd009742f9ac6f47474a8957475d6b5a3710f3e5965a64f9d594bf3668b23"
+    },
+    {
+      "destination": "coffee_room/pipeline_check.py",
+      "source": "evaluation/pipeline_check.py",
+      "revision": null,
+      "source_sha256": "9a3793b5f72ec5e4176bfffa660645d6311405b72e5305508be69f3e0ee8e7dc"
+    },
+    {
+      "destination": "coffee_room/pipeline_scale.py",
+      "source": "evaluation/pipeline_scale.py",
+      "revision": null,
+      "source_sha256": "94fb8c5563175327fdd5412c3adc5b3dfe92c93a7999b634c83f9c90957d530c"
+    },
+    {
+      "destination": "coffee_room/pipeline_sfm.py",
+      "source": "evaluation/pipeline_sfm.py",
+      "revision": null,
+      "source_sha256": "c1e9d77dd9d9e48af929c7c48e974856d2158c06fafcab824ab4463cb76c733a"
+    },
+    {
+      "destination": "coffee_room/pipeline_pose_check.py",
+      "source": "evaluation/pipeline_pose_check.py",
+      "revision": null,
+      "source_sha256": "b27ea88c74ff1a121b5b21edf25c7f7fd034d83286b4d72c1d110283d39a1d0e"
+    },
+    {
+      "destination": "coffee_room/pipeline_full_sfm.py",
+      "source": "evaluation/pipeline_full_sfm.py",
+      "revision": null,
+      "source_sha256": "3f4414bd01e045dc7d4eac7d18a3d799063a23e5947ade6f23037f8bd8e0e3f7"
+    },
+    {
+      "destination": "coffee_room/pipeline_full_evaluate.py",
+      "source": "evaluation/pipeline_full_evaluate.py",
+      "revision": null,
+      "source_sha256": "20f7c9b8b2865dfb14401a10052b0ae6c6e1a77e10104d6d1843ccd8b24a7b80"
+    },
+    {
+      "destination": "coffee_room/pipeline_full_audit.py",
+      "source": "evaluation/pipeline_full_audit.py",
+      "revision": null,
+      "source_sha256": "aaf394105b11277aab8417e2826d8b26aa3de2fbd2026777136530ef4d193882"
+    },
+    {
+      "destination": "coffee_room/pipeline_full_report.py",
+      "source": "evaluation/pipeline_full_report.py",
+      "revision": null,
+      "source_sha256": "dd64b3ef64f424bbaa1c08c164e8eb4da9a7e495756b20d192969963c7b63e5f"
+    },
+    {
+      "destination": "coffee_room/run_full.py",
+      "source": "evaluation/run_full.py",
+      "revision": null,
+      "source_sha256": "16fd4e20b8cd56a384524be3d4c2cc0254670295cc552f80b422f9b85a69347e"
+    },
+    {
+      "destination": "coffee_room/mvsa_da3_fusion.py",
+      "source": "evaluation/mvsa_da3_fusion.py",
+      "revision": null,
+      "source_sha256": "097aaae2c48901e89e439ba220a93fcfb8cb4760295d52457929ec2b38d4e6e2"
+    },
+    {
+      "destination": "coffee_room/mvsa_da3_fusion_score.py",
+      "source": "evaluation/mvsa_da3_fusion_score.py",
+      "revision": null,
+      "source_sha256": "3d8a4f250749c5ff0a93629e08e9c3a2e9f9014d515c025966bb2d909ff15a3b"
+    },
+    {
+      "destination": "coffee_room/test_mvsa_da3_fusion.py",
+      "source": "evaluation/test_mvsa_da3_fusion.py",
+      "revision": null,
+      "source_sha256": "90d041508a758f1bdb16f02fc0e79f7eb5e956dee60695f9d8718b85d0fee386"
+    },
+    {
+      "destination": "coffee_room/da3_comparison/infer.py",
+      "source": "outputs/evaluation/coffee_room_long/da3_comparison/infer.py",
+      "revision": null,
+      "source_sha256": "143c11470d3566f74b9385b162f37a71ee6fb03f27b3d9afa13cff11fb34f15f"
+    },
+    {
+      "destination": "coffee_room/da3_comparison/da3_evaluate.py",
+      "source": "outputs/evaluation/coffee_room_long/da3_comparison/evaluate.py",
+      "revision": null,
+      "source_sha256": "1f64dfc7f271913038a8e7230d5028abbd68fc2b089bc46c78e18f7b65b38029"
+    },
+    {
+      "destination": "coffee_room/da3_comparison/hash_inputs.py",
+      "source": "outputs/evaluation/coffee_room_long/da3_comparison/hash_inputs.py",
+      "revision": null,
+      "source_sha256": "b0f319fbaf789d1f0586222469d15807fb0eef9e0861c61eefe5fc5d30d90aa3"
+    },
+    {
+      "destination": "coffee_room/da3_comparison/test_comparison.py",
+      "source": "outputs/evaluation/coffee_room_long/da3_comparison/test_comparison.py",
+      "revision": null,
+      "source_sha256": "8aa47240d74ef362f744a26f3995100d6decd37f3551f0c049aee2fec4e76c70"
+    },
+    {
+      "destination": "coffee_room/da3_comparison/pose_alignment/compare.py",
+      "source": "outputs/evaluation/coffee_room_long/da3_comparison/pose_alignment/compare.py",
+      "revision": null,
+      "source_sha256": "f32fe362b9fb2c1f8f3e9e7c07c22228d17554d03de378eabed80010c1c4f6fb"
+    },
+    {
+      "destination": "coffee_room/da3_comparison/pose_alignment/test_alignment.py",
+      "source": "outputs/evaluation/coffee_room_long/da3_comparison/pose_alignment/test_alignment.py",
+      "revision": null,
+      "source_sha256": "c2c80b45e90613b86545dbb00831533beeaae85c84890c13402077661e6e59a6"
+    },
+    {
+      "destination": "coffee_room/mvsa_fusion_corrected/corrected_run.py",
+      "source": "outputs/evaluation/coffee_room_long/mvsa_fusion_corrected/run.py",
+      "revision": null,
+      "source_sha256": "a87215a093b9e4d405b155b235f4a458321bb9be38bd1b1b5d89facce2d718d2"
+    },
+    {
+      "destination": "coffee_room/mvsa_fusion_corrected/score.py",
+      "source": "outputs/evaluation/coffee_room_long/mvsa_fusion_corrected/score.py",
+      "revision": null,
+      "source_sha256": "4d44aa7123760e33b3ddfe6d3a113a00d4f06ea671e1a45bbbf41d989b11ed91"
+    },
+    {
+      "destination": "coffee_room/mvsa_fusion_corrected/test_corrected.py",
+      "source": "outputs/evaluation/coffee_room_long/mvsa_fusion_corrected/test_corrected.py",
+      "revision": null,
+      "source_sha256": "7ea46032e6fe5f8c3e6c5f82c3c978675e2c79d94a2466172a439c00ce22a68f"
+    }
+  ],
+  "warnings": [
+    "Coffee Room raw DA3 comparison is superseded by pose_alignment/compare.py for the shared SfM-unit comparison; preserve both for provenance.",
+    "The historical three-scene benchmark_da3.py scoring is superseded by recompute.py and verify.py.",
+    "Coffee Room corrected MVSA fusion uses Niantic raw maps; the pre-existing mono_first and stereo_first comparison arms use own MVS.",
+    "Fresh Coffee Room orchestration now runs corrected MVSA fusion after publishing Niantic maps and scores it after train-only scale calibration; the original source hashes predate these adaptations.",
+    "da3/sha256.txt is an unmodified historical checksum record, not a portable file list; its paths and script hashes describe the original run.",
+    "Source hashes record pre-relocation bytes; relocated files may be adapted.",
+    "External models, checkpoints, datasets, generated outputs, and image-only scripts are not included."
+  ]
+}

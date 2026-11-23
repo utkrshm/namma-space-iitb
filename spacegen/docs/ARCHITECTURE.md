@@ -63,6 +63,12 @@ These are also in `spacegen/contracts.py`.
 
 ## Stage contracts
 
+**WP3 update:** the older splat-prior description in the table below is historical.
+Splat training now selects raw MVSAnywhere and fills invalid pixels with the
+stereo-first relative-mono fallback; see the authoritative
+[WP3 depth contract](../../docs/ARCHITECTURE-R2.md). Other consumers retain their
+existing interfaces until separately updated.
+
 | Stage | Module | Input | Output |
 | --- | --- | --- | --- |
 | ingest | `ingest.py` | video file or image folder | `frames.json`: `name`, `index`, `position`, `timestamp_s`, `sharpness`, `width`, `height`. Images are upright, long side ≤ `ingest.max_long_side`. |

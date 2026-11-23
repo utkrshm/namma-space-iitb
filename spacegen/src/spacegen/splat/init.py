@@ -46,9 +46,11 @@ def _back_project(solution: Solution, index: int, xs, ys, depth, size, max_long_
 
 
 def _fused(solution: Solution, depth_dir, index: int, fusion):
-    from ..depth_fusion import fused_prior
+    from ..depth_fusion import fused_prior, splat_depth_prior
 
     path = solution.image_paths[index]
+    if fusion == "splat":
+        return splat_depth_prior(depth_dir, path.stem, path if path.exists() else None)
     return fused_prior(depth_dir, path.stem, path if path.exists() else None, settings=fusion)
 
 
@@ -92,6 +94,7 @@ def depth_seeds(
     count: int,
     max_long_side: int,
     fusion=None,
+    fallback_only=False,
 ):
     """Extra ``(points, colours, views)`` from monocular depth (with ``fusion``, from the
     fused prior); empty when no depth exists."""
@@ -107,17 +110,25 @@ def depth_seeds(
     points, colours, views = [], [], []
     for index in images:
         path = Path(depth_dir) / (solution.image_paths[index].stem + ".npy")
-        if not path.exists() or len(per_camera[index]) < 30:
-            continue
-        mono = np.load(path).astype(np.float32)
-        height, width = mono.shape
+        if fusion == "splat":
+            fused = _fused(solution, depth_dir, index, fusion)
+            if fused is None:
+                continue
+            height, width = fused.depth.shape
+            mono = None
+        else:
+            if not path.exists() or len(per_camera[index]) < 30:
+                continue
+            mono = np.load(path).astype(np.float32)
+            height, width = mono.shape
         pixel, z = observed_points(
             solution.cameras[index], solution.points[per_camera[index]], (width, height)
         )
-        if len(z) < 30:
+        if fusion != "splat" and len(z) < 30:
             continue
         if fusion:
-            fused = _fused(solution, depth_dir, index, fusion)
+            if fusion != "splat":
+                fused = _fused(solution, depth_dir, index, fusion)
             if fused is None:
                 continue
             depth_map = fused.depth
@@ -127,13 +138,17 @@ def depth_seeds(
             if a <= 0:
                 continue
             inverse = a * mono + b
-        near, far = np.percentile(z, [2, 98])
         gy, gx = np.gradient(inverse)
         edge = np.hypot(gx, gy) / np.maximum(inverse, 1e-9) > 0.05
         stride = max(1, int(np.sqrt(height * width / per_image)))
         ys, xs = np.mgrid[stride // 2 : height : stride, stride // 2 : width : stride]
         depth = 1 / np.maximum(inverse[ys, xs], 1e-9)
-        keep = (inverse[ys, xs] > 0) & ~edge[ys, xs] & (depth > 0.8 * near) & (depth < 1.25 * far)
+        keep = (inverse[ys, xs] > 0) & ~edge[ys, xs]
+        if len(z) >= 30:
+            near, far = np.percentile(z, [2, 98])
+            keep &= (depth > 0.8 * near) & (depth < 1.25 * far)
+        if fallback_only:
+            keep &= fused.fallback_mask[ys, xs]
         ys, xs, depth = ys[keep], xs[keep], depth[keep]
         world, rgb = _back_project(solution, index, xs, ys, depth, (width, height), max_long_side)
         points.append(world)
@@ -165,13 +180,17 @@ def with_depth_seeds(
     points, colours, views = depth_seeds(solution, depth_dir, train, count, max_long_side, fusion)
     if fusion:
         measured = stereo_seeds(solution, depth_dir, train, mvs_count, max_long_side, fusion)
-        stereo = fusion.stereo
+        stereo = "mvsanywhere" if fusion == "splat" else fusion.stereo
     else:
         measured = mvs_seeds(solution, depth_dir, train, mvs_count, max_long_side)
         stereo = "mvs"
-    gaps = gap_seeds(
-        solution, depth_dir, train, gap_count, max_long_side, device, stereo_source=stereo
-    )
+    if fusion == "splat":
+        # Legacy gap seeds use a different mono-first fit. Sample only the approved map.
+        gaps = depth_seeds(solution, depth_dir, train, gap_count, max_long_side, fusion, True)
+    else:
+        gaps = gap_seeds(
+            solution, depth_dir, train, gap_count, max_long_side, device, stereo_source=stereo
+        )
     log(
         f"depth seeds: {len(points)} monocular, {len(measured[0])} stereo and {len(gaps[0])} gap "
         f"points added to {len(solution.points)} SfM points"

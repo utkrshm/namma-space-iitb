@@ -2,9 +2,19 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `04-11-26 05:06:30 IST`
+**Last updated:** `23-11-26 21:10:00 IST`
 
 ## Current Focus
+
+**WP3 depth decision (23-11-26, `r2/surface`):** raw MVSAnywhere is the
+primary splat depth; invalid pixels use the silent stereo-first DA2-guided fallback
+and per-frame diagnostics. Other WPs have not adopted this contract. See
+[ARCHITECTURE-R2.md](ARCHITECTURE-R2.md) and
+[DEPTH_EXPERIMENTS-R2.md](DEPTH_EXPERIMENTS-R2.md). CPU validation and a real
+20-step GPU smoke run have passed; the smoke's MVSA grids had no gaps, so gap
+handling was verified separately, not by that run. Fresh full GPU training and
+multi-block merging remain to be verified. The older
+GPU-down notes below are historical and are not a current hardware-status claim.
 
 **Round 2 WP1 (12-11-26 19:00 IST, branch `r2/floor-scale`):** the floor is now the
 lowest real surface (`spacegen.floor`), not the bed top: camera height ×1.62 on

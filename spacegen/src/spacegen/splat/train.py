@@ -240,6 +240,7 @@ class Prior(typing.NamedTuple):
     planar: torch.Tensor | None
     confidence: torch.Tensor | None = None
     normal_inverse: torch.Tensor | None = None
+    splat_depth: bool = False
 
 
 class Priors:
@@ -265,6 +266,8 @@ class Priors:
     def __init__(
         self, folder: Path, paths: list[Path], planar: bool = False, masks=None, fusion=None
     ):
+        if fusion == "splat" and planar:
+            raise ValueError("WP3 planar_prior replaces raw MVSA depths and is incompatible")
         self.masks = masks
         self.folder = Path(folder)
         self.fusion = fusion
@@ -279,9 +282,14 @@ class Priors:
         fits = json.loads(fits_path.read_text()) if fits_path.exists() else {}
         self.fits = [fits.get(p.stem) for p in paths]
         scales_path = Path(folder) / "metric" / "scale.json"
-        scales = json.loads(scales_path.read_text()) if scales_path.exists() else {}
+        scales = (
+            json.loads(scales_path.read_text())
+            if fusion != "splat" and scales_path.exists()
+            else {}
+        )
         self.scales = [scales.get(p.stem) for p in paths]
         self.cache: dict[int, tuple] = {}
+        self.diagnostics: dict[int, dict | None] = {}
 
     def _load_old(self, index: int) -> tuple:
         loaded = [np.load(self.paths[index])]
@@ -316,11 +324,65 @@ class Priors:
             inverse(fused.normals_source_depth),
         )
 
+    def _load_splat(self, index: int) -> tuple | None:
+        from ..depth_fusion import splat_depth_prior
+
+        result = splat_depth_prior(
+            self.folder,
+            self.image_paths[index].stem,
+            self.image_paths[index] if self.image_paths[index].exists() else None,
+            fit=self.fits[index] or {},
+        )
+        self.diagnostics[index] = (
+            {
+                "fallback_activated": True,
+                "raw_pixels": 0,
+                "filled_pixels": 0,
+                "unresolved_pixels": None,
+                "grid": None,
+            }
+            if result is None
+            else {**result.report(), "grid": list(result.depth.shape)}
+        )
+        if result is None:
+            return None
+        mono = (
+            np.load(self.paths[index])
+            if self.paths[index].exists()
+            else np.zeros_like(result.depth)
+        )
+        inverse = np.zeros_like(result.depth, dtype=np.float32)
+        np.divide(1, result.depth, out=inverse, where=result.depth > 0)
+        return mono, inverse, result.stereo_mask, result.confidence, inverse.copy()
+
+    def write_diagnostics(self, output: Path, indices: list[int]) -> dict:
+        """Write a fresh stem-keyed WP3 report without retaining depth arrays in the cache."""
+        from ..contracts import write_text_atomic
+
+        if self.fusion != "splat":
+            raise ValueError("depth diagnostics require the WP3 splat prior")
+        fits_path = self.folder / "alignment.json"
+        fits = json.loads(fits_path.read_text()) if fits_path.exists() else {}
+        records = {}
+        for index in indices:
+            self.fits[index] = fits.get(self.image_paths[index].stem)
+            self.cache.pop(index, None)
+            self._load_splat(index)
+            records[self.image_paths[index].stem] = self.diagnostics[index]
+        write_text_atomic(Path(output), json.dumps({"frames": records}, indent=2) + "\n")
+        return records
+
     def get(self, index: int, device) -> Prior | None:
         if index not in self.cache:
-            if not self.paths[index].exists():
+            if self.fusion != "splat" and not self.paths[index].exists():
                 return None
-            loaded = list(self._load_fused(index) if self.fusion else self._load_old(index))
+            if self.fusion == "splat":
+                data = self._load_splat(index)
+                if data is None:
+                    return None
+            else:
+                data = self._load_fused(index) if self.fusion else self._load_old(index)
+            loaded = list(data)
             plane_path = self.planar_paths[index]
             if plane_path is not None and plane_path.exists():
                 with np.load(plane_path) as planes:
@@ -362,7 +424,12 @@ class Priors:
             measured = None if measured is None else measured & ~hidden
             planar = None if planar is None else planar & ~hidden
             confidence = None if confidence is None else torch.where(hidden, 0.0, confidence)
-        return Prior(mono, metric, measured, planar, confidence, normal_inverse)
+            normal_inverse = (
+                None if normal_inverse is None else torch.where(hidden, 0.0, normal_inverse)
+            )
+        return Prior(
+            mono, metric, measured, planar, confidence, normal_inverse, self.fusion == "splat"
+        )
 
 
 def textureless_weight(rgb: torch.Tensor, scale: float, relative: bool = False) -> torch.Tensor:
@@ -382,12 +449,12 @@ def textureless_weight(rgb: torch.Tensor, scale: float, relative: bool = False) 
 
 
 def fusion_settings(config: SplatConfig):
-    """`spacegen.depth_fusion.FusionSettings` for ``config``, or None for the old prior."""
-    if not config.depth_fusion:
-        return None
-    from ..depth_fusion import FusionSettings
-
-    return FusionSettings(stereo=config.stereo_source)
+    """Select the WP3-only raw MVSA prior; reject obsolete training choices."""
+    if not config.depth_fusion or config.stereo_source not in ("auto", "mvsanywhere"):
+        raise ValueError("WP3 requires depth_fusion and MVSAnywhere (auto or mvsanywhere)")
+    if config.planar_prior:
+        raise ValueError("WP3 planar_prior replaces raw MVSA depths and is incompatible")
+    return "splat"
 
 
 def prior_weights(prior: Prior, textureless: torch.Tensor):
@@ -418,6 +485,21 @@ def prior_weights(prior: Prior, textureless: torch.Tensor):
         depth_weight = torch.where(planar, 1.0, prior.confidence)
         normal_weight = torch.where(planar & smooth, 1.0, textureless * prior.confidence * valid)
         source = prior.normal_inverse if prior.normal_inverse is not None else metric
+        if prior.splat_depth:
+            good = torch.isfinite(source) & (source > 0)
+            safe = torch.zeros_like(good)
+            center = source[1:-1, 1:-1]
+            stencil = good[1:-1, 1:-1].clone()
+            for neighbour in (
+                source[1:-1, :-2],
+                source[1:-1, 2:],
+                source[:-2, 1:-1],
+                source[2:, 1:-1],
+            ):
+                stencil &= torch.isfinite(neighbour) & (neighbour > 0)
+                stencil &= torch.abs(neighbour - center) <= 0.12 * torch.minimum(neighbour, center)
+            safe[1:-1, 1:-1] = stencil
+            normal_weight = normal_weight * safe
         return valid, depth_weight, normal_weight, source
     # MVS depths passed a multi-view check, and planes fit a wall's depth as a whole.
     trusted = measured | planar
@@ -486,7 +568,12 @@ def prior_losses(
 
     k = intrinsics.clone()
     k[:2] *= size[1] / depth.shape[1]
-    prior_normals = depth_normals(1 / normal_source.clamp_min(1e-6), k)
+    normal_depth = 1 / normal_source.clamp_min(1e-6)
+    if prior.splat_depth:
+        normal_depth = torch.where(
+            normal_source > 0, normal_source.clamp_min(1e-30).reciprocal(), 0.0
+        )
+    prior_normals = depth_normals(normal_depth, k)
     weight = normal_weight * opaque
     scaled = (
         weight
@@ -762,20 +849,42 @@ def train_splat(
     log=print,
 ) -> dict:
     """Train and return ``metrics.json``; a finished run in ``output_dir`` is reused."""
+    config = config or SplatConfig()
+    fusion = fusion_settings(config)
+
     from gsplat.strategy import MCMCStrategy
 
-    config = config or SplatConfig()
     output = Path(output_dir).resolve()
     metrics_path = output / "metrics.json"
     if metrics_path.exists() and (output / "scene.ply").exists():
         return json.loads(metrics_path.read_text())
     output.mkdir(parents=True, exist_ok=True)
+    (output / "depth_diagnostics.json").unlink(missing_ok=True)
     torch.manual_seed(config.seed)
     rng = np.random.default_rng(config.seed)
 
     if train_indices is None:
         train_indices, val_indices = split_indices(len(cameras), config.holdout_every)
     val_indices = val_indices or []
+    if depth_dir:
+        report_priors = Priors(depth_dir, image_paths, fusion=fusion)
+        report_priors.write_diagnostics(
+            output / "depth_diagnostics.json", list(range(len(image_paths)))
+        )
+    else:
+        from ..contracts import write_text_atomic
+
+        unknown = {
+            "fallback_activated": True,
+            "raw_pixels": 0,
+            "filled_pixels": 0,
+            "unresolved_pixels": None,
+            "grid": None,
+        }
+        records = {Path(path).stem: unknown for path in image_paths}
+        write_text_atomic(
+            output / "depth_diagnostics.json", json.dumps({"frames": records}, indent=2) + "\n"
+        )
     levels = {_level(config, s) for s, _ in config.resolution_schedule} | {1}
     images = Images(
         image_paths, config.max_long_side, levels, indices=[*train_indices, *val_indices]
@@ -824,7 +933,7 @@ def train_splat(
 
         masks = TransientMasks(depth_dir, image_paths)
     priors = (
-        Priors(depth_dir, image_paths, config.planar_prior, masks, fusion_settings(config))
+        Priors(depth_dir, image_paths, config.planar_prior, masks, fusion)
         if depth_dir and config.depth_prior_weight > 0
         else None
     )

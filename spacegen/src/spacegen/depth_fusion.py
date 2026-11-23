@@ -133,6 +133,114 @@ class FusedDepth:
     stereo: str | None
 
 
+@dataclass
+class SplatDepth:
+    """WP3 camera-Z depth in SfM units on the native integer-centre grid.
+
+    Camera axes are x-right, y-down, z-forward. Zero denotes invalid depth.
+    """
+
+    depth: np.ndarray
+    confidence: np.ndarray
+    stereo_mask: np.ndarray
+    fallback_mask: np.ndarray
+    fallback_activated: bool
+
+    def report(self) -> dict:
+        return {
+            "fallback_activated": self.fallback_activated,
+            "raw_pixels": int(self.stereo_mask.sum()),
+            "filled_pixels": int(self.fallback_mask.sum()),
+            "unresolved_pixels": int((self.depth == 0).sum()),
+        }
+
+
+def independent_splat_depth(raw, guide, blank, sigma=12.0, min_support=0.01):
+    """Independent experiment's stereo-first inverse-depth local fit, on one grid."""
+    valid = np.isfinite(raw) & (raw > 0)
+    gvalid = np.isfinite(guide) & (guide > 0)
+    measured = np.where(valid, raw, 0).astype(np.float32)
+    kernel = np.ones((3, 3), np.uint8)
+    count = cv2.boxFilter(valid.astype(np.float32), -1, (3, 3), normalize=False)
+    nearest = cv2.erode(np.where(valid, measured, 1e30).astype(np.float32), kernel)
+    farthest = cv2.dilate(measured, kernel)
+    trusted = valid & (count >= 3) & (farthest <= 1.12 * nearest)
+    reliable = trusted & gvalid
+    scale = float(np.median(guide[gvalid])) if gvalid.any() else 1.0
+    x = np.where(gvalid, guide / max(scale, 1e-12), 0).astype(np.float32)
+    y = np.where(valid, 1 / np.maximum(measured * scale, 1e-12), 0).astype(np.float32)
+    weight = reliable.astype(np.float32) * (0.25 + 0.75 * (1 - blank))
+
+    def blur(a):
+        return cv2.GaussianBlur(a, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
+
+    support = blur(weight)
+    denominator = np.maximum(support, 1e-8)
+    mx, my = blur(weight * x) / denominator, blur(weight * y) / denominator
+    cov = blur(weight * x * y) / denominator - mx * my
+    var = np.maximum(blur(weight * x * x) / denominator - mx * mx, 0)
+    slope = np.clip((cov + 0.01) / (var + 0.01), 0.25, 4)
+    local = slope * x + (my - slope * mx)
+    blend = support / (support + min_support)
+    local = np.maximum(np.nan_to_num(local, nan=0, posinf=0, neginf=0), 0)
+    aligned = (1 - blend) * x + blend * local
+    stereo_share = np.where(trusted, 1 - blank, 0).astype(np.float32)
+    inverse = np.where(gvalid, (1 - stereo_share) * aligned + stereo_share * y, y * valid)
+    good = np.isfinite(inverse) & (inverse > 0)
+    depth = np.where(good, 1 / np.maximum(inverse * scale, 1e-12), 0).astype(np.float32)
+    confidence = np.where(good, 0.2 + 0.8 * blend + (0.8 - 0.8 * blend) * stereo_share, 0)
+    return depth, confidence.astype(np.float32)
+
+
+def splat_depth_prior(depth_dir, stem: str, image=None, *, fit=None) -> SplatDepth | None:
+    """Load raw MVSA; fill only its holes using SfM-fitted relative DA2, never metric.
+
+    Raw and mono must already share the same grid; no resampling of depth is performed.
+    Returns None only when neither file supplies a grid. Diagnostics are silent.
+    """
+    folder = Path(depth_dir)
+    raw_path, mono_path = folder / "mvsa" / f"{stem}.npy", folder / f"{stem}.npy"
+    raw = np.load(raw_path) if raw_path.exists() else None
+    mono = _load(mono_path) if mono_path.exists() else None
+    if raw is None and mono is None:
+        return None
+    if raw is not None and (raw.ndim != 2 or (mono is not None and raw.shape != mono.shape)):
+        raise ValueError("MVSA and monocular depth must share a 2D depth grid")
+    if mono is not None and mono.ndim != 2:
+        raise ValueError("monocular depth must be a 2D depth grid")
+    if raw is None:
+        raw = np.zeros_like(mono)
+    valid = np.isfinite(raw) & (raw > 0)
+    depth = np.where(valid, raw, 0).astype(np.result_type(raw.dtype, np.float32))
+    fallback = np.zeros(raw.shape, dtype=bool)
+    confidence = valid.astype(np.float32)
+    if not valid.all() and mono is not None:
+        if fit is None:
+            path = folder / "alignment.json"
+            fit = json.loads(path.read_text()).get(stem) if path.exists() else None
+        coefficients = (fit.get("tilt") or fit) if fit else {}
+        required = "abcd" if fit and fit.get("tilt") else "ab"
+        if (
+            all(k in coefficients and np.isfinite(coefficients[k]) for k in required)
+            and coefficients.get("a", 0) > 0
+        ):
+            guide = tilted_inverse_depth(mono, fit).astype(np.float32)
+            guide[~np.isfinite(mono) | (mono <= 0)] = 0
+            blank = np.ones(raw.shape, np.float32)
+            if image is not None:
+                rgb = read_rgb(Path(image)) if isinstance(image, (str, Path)) else np.asarray(image)
+                if rgb.shape[:2] != raw.shape:
+                    rgb = cv2.resize(rgb, raw.shape[::-1], interpolation=cv2.INTER_AREA)
+                blank = textureless_map(rgb, 0.05)
+            candidate, conf = independent_splat_depth(raw, guide, blank)
+            fallback = (
+                ~valid & np.isfinite(candidate) & (candidate > 0) & np.isfinite(guide) & (guide > 0)
+            )
+            depth[fallback] = candidate[fallback]
+            confidence[fallback] = conf[fallback]
+    return SplatDepth(depth, confidence, valid, fallback, bool((~valid).any()))
+
+
 def textureless_map(rgb: np.ndarray, scale: float) -> np.ndarray:
     """exp(−(gradient magnitude / scale)²) of the grey image (uint8 or [0,1] RGB [H,W,3]),
     the gradient max-pooled over 3×3: the numpy twin of `splat.train.textureless_weight`."""

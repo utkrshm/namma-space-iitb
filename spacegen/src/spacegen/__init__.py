@@ -4,7 +4,7 @@ from .audit import audit_model
 from .config import PipelineConfig
 from .contracts import Camera, look_at
 from .depth import align_depth_maps, align_metric_depth, near_inverse_depth
-from .depth_fusion import FusedDepth, FusionSettings, fused_prior
+from .depth_fusion import FusedDepth, FusionSettings, SplatDepth, fused_prior, splat_depth_prior
 from .exposure import CaptureExposure
 from .fill import fill_gaps
 from .floor import FloorEstimate, estimate_floor
@@ -37,6 +37,7 @@ __all__ = [
     "ScaleVote",
     "SceneFrame",
     "Solution",
+    "SplatDepth",
     "align_depth_maps",
     "align_metric_depth",
     "audit_model",
@@ -68,6 +69,7 @@ __all__ = [
     "run_solution",
     "save_ply",
     "solve_cameras",
+    "splat_depth_prior",
     "support_map",
     "train_splat",
 ]

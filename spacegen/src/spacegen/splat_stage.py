@@ -18,6 +18,8 @@ from .splat.train import fusion_settings
 
 
 def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_dir, device, log):
+    fusion = fusion_settings(config.splat)
+
     # Hold out by position in the *source* order, so unregistered frames do not shift the
     # split away from the standard every-8th-image one. Re-sliced extra frames
     # (`spacegen.reslice`) only ever train.
@@ -30,30 +32,13 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
     held_out = set(val)
     train = [i for i in range(len(solution.cameras)) if i not in held_out]
     finished = (output / "splat" / "metrics.json").exists()
-    if config.depth.metric_model and depth_dir is not None and not finished:
-        # Metric depth for surfaces nearer than the SfM points (`spacegen.depth`). Here,
-        # not in the depth stage, so that re-sliced extra frames get it too.
-        from .depth import align_metric_depth, compute_depth
-
-        compute_depth(
-            solution.image_paths,
-            Path(depth_dir) / "metric",
-            config.depth,
-            device,
-            model_name=config.depth.metric_model,
-        )
-        align_metric_depth(solution, depth_dir)
-    fusion = fusion_settings(config.splat)
     if fusion and depth_dir is not None and not finished:
         # The fused prior uses the tilted monocular fits; a run made before them gets them
         # added to its alignment.json (its plain fits stay as they are).
         from .depth import align_depth_maps
 
         align_depth_maps(solution, depth_dir)
-        stereo = Path(depth_dir) / "mvsa"
-        if fusion.stereo == "mvsanywhere" and not stereo.is_dir():
-            log(f"depth fusion: {stereo} is missing; images use monocular depth only")
-        log(f"depth fusion on, stereo source {fusion.stereo}")
+        log("splat depth: raw MVSAnywhere with stereo-first gap filling")
     if config.splat.planar_prior and depth_dir is not None and not finished:
         from .planar import WorldSettings, planar_priors
 
@@ -70,7 +55,7 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
     if transients:
         from .transients import find_transients
 
-        find_transients(solution, depth_dir, train, config.splat, device, log)
+        find_transients(solution, depth_dir, train, config.splat, device, log, fusion=fusion)
     sfm_points = len(solution.points)
     if (
         (
@@ -153,7 +138,7 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
         from .partition import train_in_blocks
 
         return train_in_blocks(
-            solution, output, config, depth_dir, train, val, device, log, reflectors
+            solution, output, config, depth_dir, train, val, device, log, reflectors, fusion=fusion
         )
     return train_splat(
         solution.cameras,
