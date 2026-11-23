@@ -2,7 +2,7 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `18-11-26 02:02:51 IST`
+**Last updated:** `23-11-26 22:40:38 IST`
 
 ## Experimental DA3 comparison (18-11-26 01:48 IST)
 
@@ -49,6 +49,23 @@ at the user's direction.
 
 ## Current Focus
 
+**Frozen WP3 depth path (23-11-26):** raw MVSAnywhere depth is the primary
+splat-training target. Finite, positive MVSA pixels remain unchanged; invalid pixels
+are silently filled where possible by the stereo-first DA2-guided fallback. A
+per-frame diagnostic flag records fallback activation. This is frozen for WP3;
+other work packages retain their existing contracts. See
+[ARCHITECTURE-R2.md](ARCHITECTURE-R2.md) and
+[DEPTH_EXPERIMENTS-R2.md](DEPTH_EXPERIMENTS-R2.md). CPU validation and a real
+20-step GPU smoke run have passed; the smoke's MVSA grids had no gaps, so gap
+handling was verified separately. Fresh full GPU training and multi-block merging
+remain to be verified. The GPU-down notes below are historical.
+
+The `round2` preset no longer enables `splat.planar_prior`: its replacement of
+depth targets conflicts with preserving raw MVSA. Its depth-stage `stereo=auto`
+setting is unchanged and can produce own MVS when MVSA is not configured;
+WP3 does not consume that as a substitute for MVSA. Supply the MVSA environment
+and maps explicitly when raw MVSA supervision is required.
+
 **18-11-26 portability:** all stereo-first runners accept a configurable scene root;
 the independent runner also accepts a separate fresh-artifact root. See
 [STEREO_FIRST.md](STEREO_FIRST.md) for commands, required layouts and caveats.
@@ -90,7 +107,6 @@ from one `nav_bundle.json` per scene (`scripts/export_viewer_bundle.py`). Tested
 Python planner and search on three real bundles; the floor to viewer mapping is proven against the viewer's
 own builder on `room_m_block_v4`. Not run in the real viewer or a browser with three.js; open questions in
 `spacegen/viewer_kit/README.md`.
-
 **Round 2 WP1 (12-11-26 19:00 IST, branch `r2/floor-scale`):** the floor is now the
 lowest real surface (`spacegen.floor`), not the bed top: camera height ×1.62 on
 vyas_room, ×1.66 on m-block, new_home unchanged; `scene_frame.json` v2 records the

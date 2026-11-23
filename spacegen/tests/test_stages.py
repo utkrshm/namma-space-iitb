@@ -29,6 +29,7 @@ from spacegen.pipeline import STAGES, run
 from spacegen.presets import PRESETS, apply_overrides, preset_overrides
 from spacegen.scene_frame import FRAME_VERSION, SceneFrame
 from spacegen.sfm import load_solution
+from spacegen.splat.train import fusion_settings
 
 QUIET = lambda *_: None  # noqa: E731
 CONFIG = PipelineConfig().replace(
@@ -185,7 +186,7 @@ def test_a_failed_splat_does_not_stop_the_navigation_stages(tmp_path, synthetic_
     os.symlink(synthetic_run / "pois" / "seg", out / "pois" / "seg")
     config = CONFIG.replace(splat={"stereo_source": "bogus"}, depth={"metric_model": ""})
 
-    with pytest.raises(ValueError, match="stereo must be one of"):
+    with pytest.raises(ValueError, match="WP3 requires depth_fusion and MVSAnywhere"):
         run(out / "x.mp4", out, config, first="splat", until="viewer_bundle", device="cpu")
 
     report = json.loads((out / "report.json").read_text())
@@ -228,14 +229,19 @@ def test_presets_override_defaults_and_set_wins():
     assert not base.splat.planar_prior and base.depth.stereo == "mvs"  # defaults untouched
 
     config = apply_overrides(base, "round2")
-    assert config.splat.planar_prior and config.splat.flatten_weight == 0.1
+    assert not config.splat.planar_prior and config.splat.flatten_weight == 0.1
     assert config.splat.depth_normal_weight == 0.05 and config.splat.stereo_source == "auto"
     assert config.splat.depth_fusion and config.depth.stereo == "auto"
     assert config.splat.steps == base.splat.steps  # nothing else changed
+    assert fusion_settings(config.splat) == "splat"
 
     config = apply_overrides(base, "round2", ["splat.flatten_weight=0", "splat.steps=7000"])
     assert config.splat.flatten_weight == 0 and config.splat.steps == 7000
-    assert config.splat.planar_prior  # the rest of the preset stays
+    assert not config.splat.planar_prior  # the rest of the preset stays
+    incompatible = apply_overrides(base, "round2", ["splat.planar_prior=true"])
+    assert incompatible.splat.planar_prior  # explicit user settings still win
+    with pytest.raises(ValueError, match="WP3 planar_prior replaces raw MVSA depths"):
+        fusion_settings(incompatible.splat)
     assert apply_overrides(base, None, ["depth.stereo=mvsanywhere"]).depth.stereo == "mvsanywhere"
     assert apply_overrides(base) == base
 
@@ -247,8 +253,8 @@ def test_presets_override_defaults_and_set_wins():
         apply_overrides(base, None, ["nosection.x=1"])
 
     copy = preset_overrides("round2")
-    copy["splat"]["planar_prior"] = False
-    assert PRESETS["round2"]["splat"]["planar_prior"] is True  # callers cannot edit the preset
+    copy["splat"]["planar_prior"] = True
+    assert PRESETS["round2"]["splat"]["planar_prior"] is False  # callers cannot edit the preset
 
 
 def test_missing_mvsanywhere_falls_back_to_own_mvs_with_a_log_line(tmp_path, monkeypatch):

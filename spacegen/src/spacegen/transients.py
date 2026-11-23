@@ -29,6 +29,7 @@ Output: ``<depth>/transient/<stem>.npy`` (uint8 mask at the depth-map size) and
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -109,7 +110,9 @@ def free_space_flags(
     return flags
 
 
-def find_transients(solution, depth_dir, train: list[int], config, device: str, log) -> dict:
+def find_transients(
+    solution, depth_dir, train: list[int], config, device: str, log, *, fusion=None
+) -> dict:
     """Write the masks of the ``train`` images (`SplatConfig` ``transient_*`` settings);
     reused while the parameters, the images and the depth fits are unchanged."""
     from .splat.train import Priors
@@ -128,21 +131,49 @@ def find_transients(solution, depth_dir, train: list[int], config, device: str, 
         "ratio": config.transient_ratio,
         "planar_prior": config.planar_prior,
     }
+    if fusion == "splat":
+        # A change to any target, image texture gate or camera invalidates every vote.
+        digest = hashlib.sha256(b"wp3-splat-depth-v1")
+        paths = [Path(depth_dir) / "alignment.json"]
+        for index in train:
+            image = solution.image_paths[index]
+            stem = image.stem
+            paths.extend(
+                (image, Path(depth_dir) / f"{stem}.npy", Path(depth_dir) / "mvsa" / f"{stem}.npy")
+            )
+            digest.update(json.dumps(solution.cameras[index].to_dict(), sort_keys=True).encode())
+        for path in paths:
+            digest.update(str(path).encode())
+            if path.exists():
+                with path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+            else:
+                digest.update(b"missing")
+        inputs = {"wp3_geometry_sha256": digest.hexdigest()}
+        parameters["depth_source"] = "splat"
     if summary_path.exists():
         summary = json.loads(summary_path.read_text())
         same = summary.get("parameters") == parameters and summary.get("inputs") == inputs
-        if same and sorted(summary.get("images", {})) == sorted(stems):
+        if (
+            same
+            and sorted(summary.get("images", {})) == sorted(stems)
+            and all((folder / f"{stem}.npy").exists() for stem in stems)
+        ):
             log(f"transients: reusing {summary_path}")
             return summary
     folder.mkdir(parents=True, exist_ok=True)
 
-    priors = Priors(depth_dir, solution.image_paths, config.planar_prior)
+    priors = Priors(depth_dir, solution.image_paths, config.planar_prior, fusion=fusion)
     maps = []
     for index in train:
         prior = priors.get(index, device)
         maps.append(None if prior is None or prior[1] is None else prior[1])
     shape = next((m.shape for m in maps if m is not None), None)
     if shape is None:
+        for stem in stems:
+            (folder / f"{stem}.npy").unlink(missing_ok=True)
+        summary_path.unlink(missing_ok=True)
         log("transients: no depth targets; nothing flagged")
         return {"parameters": parameters, "inputs": inputs, "images": {}}
     inverse = torch.stack([m if m is not None else torch.zeros(shape, device=device) for m in maps])

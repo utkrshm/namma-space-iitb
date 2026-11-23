@@ -14,17 +14,16 @@ from collections.abc import Iterable
 from .config import PipelineConfig, parse_overrides
 
 PRESETS: dict[str, dict[str, dict]] = {
-    # The validated Round 2 geometry settings: depth fusion with MVSAnywhere stereo where it
-    # is available, world-space wall planes, flat Gaussians and depth-normal consistency.
-    # Against the previous default these cut world-level wall error by 23-64%, depth error
-    # by about 22% and wall-normal noise by about 29% on two captures, at -0.0 to -0.24 dB
-    # held-out PSNR (docs/PLANS.md, 13-11-26).
+    # Round 2 geometry settings under the frozen WP3 contract: raw MVSAnywhere depths,
+    # flat Gaussians and depth-normal consistency. Planar priors replace raw MVSA and
+    # are incompatible with WP3. Earlier benchmarks with planar priors do not apply
+    # unchanged to this preset.
     "round2": {
         "depth": {"stereo": "auto"},
         "splat": {
             "depth_fusion": True,
             "stereo_source": "auto",
-            "planar_prior": True,
+            "planar_prior": False,
             "flatten_weight": 0.1,
             "depth_normal_weight": 0.05,
         },

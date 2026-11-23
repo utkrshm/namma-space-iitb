@@ -14,6 +14,24 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 23-11-26 18:38:51 IST — WP3: raw MVSAnywhere with stereo-first gap filling
+
+- **Status:** adopted; implementation and validation in progress on `r2/surface`.
+- **Decision:** splat training uses raw MVSAnywhere camera-Z depth wherever it is
+  finite and positive. Only missing or invalid pixels may be filled by the independent
+  stereo-first, relative-monocular-guided method. A per-frame fallback flag records
+  activation without emitting a warning; unresolved pixels stay invalid. Own MVS and
+  mono-first fusion remain research experiments, not WP3 training alternatives.
+- **Rationale and trade-offs:** Coffee Room reference-depth comparisons and visual
+  inspection favour preserving raw MVSAnywhere depth; the guided fallback supplies
+  missing values without changing valid stereo. Mirrors and reflections need further
+  evaluation. Only WP3 integration changes now; other work packages retain their
+  existing contracts until their own integration.
+- **Affected components:** WP3 depth-prior loading, seed/normal handling and their
+  diagnostics; `docs/ARCHITECTURE-R2.md` and `docs/DEPTH_EXPERIMENTS-R2.md`.
+- **Validation:** check unchanged valid stereo, missing-frame and pixel fallbacks,
+  invalid normals, silent per-frame reporting and real-capture compatibility.
+
 ## 18-11-26 02:00:46 IST — Repair experimental benchmark inputs and provenance
 
 - **Status:** Adopted for the experimental DA3 branch after review; no production backend change.
@@ -319,7 +337,6 @@ were initially excluded pending a provenance audit; superseded by the decision a
   module changed.
 - **Completion criteria:** tests in `tests/test_pois.py` pass; `scripts/pois.py` on new_home,
   vyas_room and room_m_block runs with the checks recorded in the report.
-
 ## 13-11-26 08:45:52 IST — WP3b: a surface model for 3DGS training (`splat/surface.py`)
 
 - **Status:** adopted on `r2/surface` as switches, all off by default; the recommended
