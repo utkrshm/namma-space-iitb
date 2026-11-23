@@ -1,5 +1,25 @@
 # Project plans
 
+Record substantive decisions and their implementation steps here before execution. Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Latest entries get recoreded first, stale entries come later.
+
+## Entry format
+
+```text
+## DD-MM-YY HH:MM:SS IST — Title
+- Status: proposed / adopted / superseded
+- Decision:
+- Rationale and trade-offs:
+- Affected components:
+- Implementation steps:
+- Completion criteria:
+```
+
+## 18-11-26 02:00:46 IST — Repair experimental benchmark inputs and provenance
+
+- **Status:** Adopted for the experimental DA3 branch after review; no production backend change.
+- **Decision:** Restore the tracked VGGT submodule mapping. Remove the obsolete cached MVSAnywhere arm from the superseded initial evaluator while retaining own-MVS results needed by the corrected verifier. Resolve Torch Hub checkpoints using its environment precedence and require both historical auxiliary weights when generating a manifest.
+- **Rationale:** Fresh inference must not depend on an unrelated old MVSAnywhere cache, and a provenance manifest must not silently omit the auxiliary model weights. The corrected three-way evaluator continues to use fresh MVSAnywhere outputs.
+
 ## 18-11-26 02:00:35 IST — Make experiment inputs portable
 
 - Status: adopted. Allow the cached scene root and fresh MVSAnywhere artifact root to
@@ -7,6 +27,19 @@
 - All three CPU runners share the scene root; the independent runner's fresh root
   defaults beneath the configured scene root. Document layouts, commands, and the
   no-metric-depth limitations. Keep generated and visual files outside version control.
+
+## 18-11-26 01:58 IST — Validate DA3 inference and group isolation
+
+- **Status:** Experimental; no production change. Keep the separate `da3` project.
+- **Decision:** Record a real, single-reference historical-input replay and expose a nonvisual smoke script for repeatability. A root-level group with the historical requirements cannot coexist with unconditional production core dependencies in one uv lock, even if another group is declared conflicting; `--only-group` affects installation, not this resolution constraint.
+- **Rationale:** Preserve the requested unified core and historical DA3 stack instead of silently changing production dependencies or presenting a root group that does not resolve.
+
+## 18-11-26 01:48:29 IST — Isolate experimental DA3 benchmark dependencies
+
+- **Status:** Experimental, at the user's request; no production backend change.
+- **Decision:** Use a separate uv project with a `da3` dependency group for the historical NumPy 1 / CUDA 12.1 DA3 environment, while keeping the unified root and spacegen stacks intact. Use a pinned external official DA3 checkout, rather than installing its full upstream dependency list, which includes optional heavyweight components.
+- **Rationale:** DA3's upstream NumPy <2 requirement conflicts with the root and spacegen core NumPy >=2.4.6; uv conflict groups cannot make incompatible core requirements optional. The original benchmark also used Torch 2.5.1, not the unified production version. Separation makes that difference explicit.
+- **Verification:** Lock and sync the experimental group, import the real DA3 API, and retain the corrected benchmark methodology, its provenance and limitations without committing outputs or generated images.
 
 ## 18-11-26 01:44:17 IST — Retain monocular-guided fusion for exploration
 
@@ -20,6 +53,14 @@
   precomputed stereo, cross-view and normal scores are proxies, and historical cached
   MVSAnywhere provenance is not cryptographically verifiable. More varied scenes and
   independent accuracy evidence are needed before a production decision.
+
+## 18-11-26 01:16:32 IST — Promote shared ML stack to core dependencies
+
+- **Status:** Adopted at the user's request.
+- **Decision:** Make Torch, Torchvision, SciPy (`>=1.14,<2`), LightGlue, Kornia, Hugging Face Hub, Transformers and setuptools (`>=75,<81`) core dependencies. Remove optional groups whose only dependencies are promoted to core; retain feature-specific groups such as splatting, reconstruction, viewer and SfM.
+- **Rationale:** Development groups should select feature-only packages, not create different versions or omit common ML/numerical libraries. A single core resolution removes conflicts between the former alignment, floor, revisits and refinement groups.
+- **Affected components:** Root and `spacegen` project manifests and locks; setup commands in preprocessing, reconstruction, SfM, loop-closure and refinement documentation.
+- **Verification:** Regenerate and check both uv locks, and resolve each project with all remaining extras plus the dev group. Runtime CUDA verification remains separate from dependency resolution.
 
 ## 17-11-26 18:16:08 IST — Deduplicate and feather stereo completion
 
@@ -68,19 +109,297 @@ coverage, cross-view disagreement and local normal scatter. Do not load metric d
 metric scale or the stored full-data monocular alignment. Existing MVSAnywhere exports
 were initially excluded pending a provenance audit; superseded by the decision above.
 
-Record substantive decisions and their implementation steps here before execution. Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Latest entries get recoreded first, stale entries come later.
+## 14-11-26 19:30:00 IST — spacegen WP3a round 3: plane coverage
 
-## Entry format
+- **Status:** implemented (same switch).
+- **Decision:** fused depth as plane evidence; agreement after one depth rescale per
+  frame, 5 % for stereo-backed depth, 3 % + 5 % × textureless for monocular-only depth,
+  depthless pixels filled next to agreeing ones; pixels may take another kind's plane
+  under the strict test; candidate window 30 frames, label erosion 1 pixel.
+- **Rationale:** training A/Bs showed the world planes helped only as far as they
+  covered (52–63 % of wall/floor/ceiling pixels); MVSAnywhere depth is off by 2.8 %
+  (median) per frame against the world planes, so an absolute 3 % test refused most.
 
-```text
-## DD-MM-YY HH:MM:SS IST — Title
-- Status: proposed / adopted / superseded
+## 14-11-26 00:40:00 IST — Round 2 production runs on branch `vyas-round-2-test`
+- Status: adopted
 - Decision:
-- Rationale and trade-offs:
-- Affected components:
-- Implementation steps:
-- Completion criteria:
-```
+  - The team's answers (14 Nov): MVSAnywhere's non-commercial licence is acceptable; all four
+    captures are shown (coorg, new_home, vyas_room, room_m_block); a teammate deploys the web
+    app on their Cloudflare account. This branch's job is the best splat and the best
+    navigation output (walkable map, routes, POIs, viewer bundle) for every capture.
+  - Work continues on the new branch `vyas-round-2-test` (from `feat/r2-glass-mirrors`, with
+    `r2/stages` merged: `navmap → pois → viewer_bundle` stages, `--preset round2`,
+    `depth.stereo`).
+  - Production runs go to `outputs/spacegen/round2/<capture>/`: the frames and cameras of the
+    earlier runs (symlinks), then the whole pipeline from the depth stage with
+    `--preset round2 --set depth.stereo="mvsanywhere"` at full length (30k steps), from a
+    frozen checkout (`/home/utkarsh/r2-wt/prod`) so later edits cannot change a running job.
+    Order: room_m_block first as the end-to-end test of the new `run()`, then vyas_room,
+    new_home (after its `p3_fd` comparison is read) and coorg.
+  - Pipeline fix found while preparing them: MVSAnywhere ran before re-slicing, so re-sliced
+    frames had no stereo depth; it is now refreshed after the reslice stage. Its export also
+    estimated the floor without the dense depth evidence when the run had no scene frame yet.
+  - In parallel: (a) coorg through floor, navigation map, rooms and POIs for the first time,
+    with general fixes for big multi-room captures (`r2/coorg`); (b) diagnosis of the doubled
+    walls on vyas_room, separating camera drift, depth priors, plane assignment, the mirror
+    and training (`r2/walls`); (c) viewer integration continues in the clone (`r2/nav-poi`).
+- Rationale and trade-offs: frames and cameras are reused because the A/B results were
+  measured on them and SfM of the large captures takes hours; depth and everything after it
+  is recomputed with the current code so the result is what the documented command gives.
+  Held-out frames stay held out (1 in 8) so every shown model has honest metrics.
+- Affected components: `spacegen.pipeline`, `scripts/mvsanywhere_export.py`, outputs only.
+
+## 13-11-26 23:59:00 IST — Round 2 pipeline: navigation, POIs and viewer bundle as stages, presets, stereo option
+
+- **Status:** adopted on `r2/stages` (from `feat/r2-glass-mirrors`).
+- **Decision:** wire the Round 2 modules into `spacegen.pipeline`: stages `navmap`, `pois` and
+  `viewer_bundle` after `splat` (`nav_stages.py`), `--from`/`--until`, a stage record `stage.json` per
+  folder (hash of the stage's settings and input files; skipped while unchanged and the outputs exist;
+  deleted before and written after the work), and they run when the splat is skipped or failed. The stereo
+  source is `depth.stereo = mvs | mvsanywhere | auto` (`stereo.py`; MVSAnywhere runs as two scripts, the second
+  in a configured interpreter; `auto` falls back to own MVS). Named setting sets (`presets.py`, `--preset`,
+  also in `scripts/experiment.py`); `round2` = the validated geometry switches. Defaults are not changed.
+- **Rationale and trade-offs:** judged on a live web app and on cloning the repository: one documented command
+  must give video to twin, navigation, POIs and the viewer bundle. The nav stages need only cameras, depth and
+  the scene frame, and cost minutes on the CPU, so a failed splat should not cost the web app's data. The
+  stage key uses file names, sizes and mtimes (cheap, follows links) rather than content; a touched input
+  redoes the stage, which is safe and slow only for `navmap` (minutes). `--preset` precedence is defaults <
+  `--config` < preset < `--set`. MVSAnywhere stays optional (non-commercial weights, own environment); the
+  unchanged default `depth.stereo = mvs` keeps old behaviour. The scripts `navmap.py`, `pois.py` and
+  `export_viewer_bundle.py` stay as thin entry points of the same functions (the bundle logic moved to
+  `viewer_export.export_bundle`).
+- **Affected components:** new `nav_stages.py`, `presets.py`, `stereo.py`; `pipeline.py`, `cli.py`, `config.py`
+  (`depth.stereo`, `depth.mvsanywhere_*`), `viewer_export.py`, `scripts/{export_viewer_bundle,experiment,
+  mvsanywhere_infer}.py` (infer: atomic per-image writes and skip of images already written),
+  `configs/default.toml`, `spacegen/README.md`, `spacegen/docs/ARCHITECTURE.md`, `docs/STATE.md`.
+- **Implementation steps:** stages and records -> presets -> stereo option -> twin validation -> docs.
+- **Completion criteria:** `tests/test_stages.py` passes; a twin of `vyas_room_r2` run from `navmap` to
+  `viewer_bundle` equals the scripts' outputs on the same inputs and a rerun skips the three stages;
+  MVSAnywhere stage wiring resumes after a kill. Not covered: sfm, depth and splat through the new
+  `run()`; flipping defaults to `round2` (after the last A/B).
+
+## 13-11-26 23:45:00 IST — spacegen Round 2: geometry configuration chosen; Round 2 critical path
+
+- **Status:** adopted as preset `round2` (defaults flip after the new_home run).
+- **Decision:** fused MVSAnywhere depth prior + round-3 world planes + flat Gaussians +
+  depth–normal consistency (`splat.depth_fusion=true splat.stereo_source=mvsanywhere
+  splat.planar_prior=true splat.flatten_weight=0.1 splat.depth_normal_weight=0.05`). The
+  depth-spread term is left out: it lowers depth error further but costs PSNR and holes.
+- **Evidence (10k steps, same held-out views, scoreboard v2 with world-level flatness;
+  `r2/ab3`, `r2/ab4`; world rms = RMS distance of wall/floor/ceiling points from one
+  plane per physical surface over all held-out views, % of camera height):**
+
+  | capture | arm | PSNR | depth err | world rms | wall normals | cross-view p90 |
+  |---|---|---|---|---|---|---|
+  | m-block | old default (repeat) | 21.73 | 1.65% | 1.79 | 8.9° | 0.6% |
+  | m-block | fused MVSAnywhere | 21.85 | 1.42% | 1.12 | 9.8° | 0.5% |
+  | m-block | + planes r3 | 21.83 | 1.44% | 0.85 | 7.6° | 0.5% |
+  | m-block | + planes r3 + flatten + depth–normal | 21.75 | 1.31% | **0.65** | 6.3° | 0.4% |
+  | m-block | + spread 0.1 | 21.64 | 1.20% | 0.87 | 6.1° | 0.3% |
+  | vyas_room | old default (repeat) | 22.98 | 1.28% | 2.36 | 9.1° | 0.9% |
+  | vyas_room | fused MVSAnywhere | 23.27 | 1.15% | 2.36 | 8.9° | 0.9% |
+  | vyas_room | + planes r3 | 23.07 | 1.13% | 2.13 | 8.0° | 0.8% |
+  | vyas_room | + planes r3 + flatten + depth–normal | 22.74 | 0.98% | **1.82** | 6.5° | 0.6% |
+
+  Against the old default: world-level wall error −64% (m-block) and −23% (vyas_room),
+  depth error −21% and −23%, wall normals −29%, PSNR +0.02 and −0.24 dB (repeat-run
+  noise 0.1–0.35 dB). Per-view flat rms hid this: the older raw-MVSAnywhere + per-frame
+  planes arm leads per view (0.64%) but ties or loses in world space (1.06 / 2.40).
+- **Round 2 critical path (due 30-11-26):** (1) viewer integration of POIs, search,
+  routes and guided walk (clone of the viewer repository, branch `r2/nav-poi`, from the
+  viewer kit); (2) pipeline stages `navmap → pois → viewer_bundle`, preset, quickstart
+  and licence table (branch `r2/stages`); (3) full-length training of the showcase
+  captures with the preset, scene + bundle from the same run; (4) deployment by the
+  viewer's owner; (5) 3–5 minute demo video; (6) repository branch pushed and one master
+  document with the links. Open with the team: which captures are shown; who deploys;
+  merging `feat/r2-glass-mirrors` with the unified branch.
+
+## 13-11-26 18:58:00 IST — Viewer kit: POIs, search and routes as a drop-in module for the web viewer
+
+- **Status:** adopted on `r2/viewer-kit` (from `r2/integ`).
+- **Decision:** deliver the navigation, POI and search features to the team's web viewer as a kit, not as edits
+  to the viewer: `spacegen/viewer_kit/navkit.js` (+ `.d.ts`, no dependencies), optional `navkit-three.js`
+  (takes the viewer's `THREE`), `scripts/export_viewer_bundle.py` (`nav_bundle.json` with grid, POIs, rooms,
+  search index, transforms) and a README that names the file and function to change in the viewer.
+- **Rationale and trade-offs:** others are working on the viewer; a copy-in module with types and a documented
+  bundle can be adopted in an hour and tested here (Node, no npm). The planner and search are reused from
+  `nav_demo.html`; making them equal to the Python versions on real grids needed three fixes (A* priority
+  summed in the Python order, float32 clearance penalty, numpy-style `sqrt` and round-half-even in step
+  text). Viewer space is not assumed: the kit takes `viewer_from_world` from the viewer's `meta.json`, since the
+  viewer spins the plan about up using the splat. The viewer's scenes are not on this machine, so the chain
+  is proven against the viewer's own builder code on `room_m_block_v4`, not against its assets.
+- **Affected components:** new `spacegen/viewer_kit/`, `src/spacegen/viewer_export.py`, two scripts, one test
+  file and its Node drivers, `spacegen/docs/ARCHITECTURE.md`. No change to `navmap`, `pois`, `nav_demo.html`.
+- **Implementation steps:** module (search, pick, planner, frames, walk, collision) -> exporter -> tests against
+  Python -> mapping check -> three.js helpers -> README -> demo page.
+- **Completion criteria:** tests pass on the synthetic scene and the three real bundles; bundles for
+  `new_home_r2`, `vyas_room_r2`, `room_m_block_v4` exported; README lists open questions. Not done: a run in the
+  real viewer in a browser (open questions 1 to 8 in the README).
+
+## 13-11-26 13:40:00 IST — spacegen Round 2: first A/B of the merged packages
+
+- **Status:** recorded; defaults unchanged pending new_home and the surface model.
+- **Arms** (10k steps, same held-out views, scoreboard with the corrected floor frame;
+  tables in `outputs/spacegen/r2/ab1/<run>/scoreboard.md`). Repeat of the old default
+  gives the noise: PSNR ±0.1 dB (vyas_room) to ±0.35 dB (m-block), flat rms ±0.0007,
+  normals ±0.4°.
+
+  | capture | arm | PSNR | depth err | flat rms | normals | holes |
+  |---|---|---|---|---|---|---|
+  | vyas_room | old default / repeat | 22.87 / 22.98 | 1.27% | 1.10 / 1.03% | 9.1° | 0.6% |
+  | vyas_room | fused, own MVS | 23.09 | 1.13% | 1.14% | 10.4° | 0.6% |
+  | vyas_room | fused, MVSAnywhere | 23.27 | 1.15% | 0.94% | 8.9° | 0.7% |
+  | vyas_room | + world planes (round 1) | 23.22 | 1.16% | 0.95% | 9.2° | 0.7% |
+  | vyas_room | + carving | 22.88 | 1.15% | 0.95% | 8.7° | 0.7% |
+  | m-block | old default / repeat | 22.09 / 21.73 | 1.66% | 0.90 / 0.89% | 9.3 / 8.9° | 6.2% |
+  | m-block | fused, own MVS | 22.12 | 1.53% | 0.88% | 9.7° | 6.2% |
+  | m-block | fused, MVSAnywhere | 21.85 | 1.42% | 0.79% | 9.8° | 5.7% |
+  | m-block | + world planes (round 2) | 21.96 | 1.42% | 0.82% | 7.5° | 5.7% |
+  | m-block | + carving | 21.77 | 1.41% | 0.88% | 9.8° | 5.5% |
+
+- **Reading:** fusion with MVSAnywhere lowers depth error by 10–14% and flat rms by
+  9–12% at equal or better PSNR; gains are real but modest. The earlier arm with raw
+  MVSAnywhere at full weight plus per-frame planes scored flatter per view (0.65% /
+  5.9° on m-block, 0.80% / 6.5° on vyas_room): the fused prior's confidence weights and
+  the lower plane coverage (53–63% of wall pixels vs 67–77%) regularise less. Flat rms
+  and normals are per-view measures and do not see offsets between views; a world-level
+  flatness check is needed before judging. Handed to the surface-model package (WP3b).
+- **A/B 2 (13-11 18:05; `r2/ab2/`):** round-2 world planes on vyas_room: flat rms
+  0.94% → 0.87%, normals 8.9° → 8.4°, PSNR 23.27 → 22.96. new_home (base → fused
+  MVSAnywhere → + round-2 planes): PSNR 22.93 → 22.84 → 22.66; depth error 2.31% →
+  2.12% → 2.24%; flat rms 1.01% → 0.97% → 0.88%; normals 9.5° → 7.7° → 7.4°. Raw
+  MVSAnywhere at full weight (`mvsa_carve3`) had PSNR 23.32 but 25° normals: fusion
+  removes its ripple at ~0.5 dB.
+- **Probe study (WP3b, 3000 steps, m-block; `r2/wp3b/probe_table.md`):** the older arm
+  is flatter because its per-frame planes cover 84% of wall pixels (world planes: 52%),
+  not because of prior weights; the gain holds in world space (one plane per wall over
+  all views: −20%). The three surface terms (flatten 0.1, depth–normal 0.05, depth
+  spread 0.3) give world rms −13%, depth error −20%, PSNR −0.1 dB at 1.8–2.6× step
+  time, and remove wood-grain ridges on the door. Next: surface terms at 10k steps
+  (A/B 3), world planes with ≥ 80% coverage (WP3a round 3).
+- **Mirrors:** the scoreboard reference for vyas_room was rebuilt from the hand labels
+  and the new detector's planes (`r2/refs2/`): the share of mirror pixels showing a room
+  behind the glass is 0–2.4% in every arm; "nearer" pixels are a wardrobe in front.
+  The detector still splits the dressing mirror into three planes, one confirmed at a
+  wrong orientation; carving costs ~0.4 dB on vyas_room. Carving stays off by default.
+
+## 13-11-26 10:00:00 IST — spacegen WP3a round 2: one plane per wall face
+
+- **Status:** implemented (same switch, `splat.planar_world`).
+- **Decision:** walls clustered in (direction, offset) instead of by pairwise plane
+  tests: Manhattan axes from anchored fits, offsets merged within their measurement
+  noise, weak walls attach to strong overlapping ones, regularities gated against free
+  fits; floor and up from the scene frame; extents from evidence occupancy.
+- **Rationale:** round 1 left each wall as 2–4 planes a few degrees apart (seams inside
+  walls, p90 cross-frame disagreement unchanged at ~6 %).
+
+## 13-11-26 08:55:00 IST — WP6: points of interest, rooms and search (`pois*.py`)
+
+- **Status:** adopted on `r2/pois`; steps 1–8 done, step 9 (open-vocabulary names) not started.
+- **Decision:**
+  - POIs come from what the pipeline already has: ADE20K segmenter labels (150 classes, local
+    model) lifted with the fused depth and the camera poses, clustered per class on a voxel grid,
+    kept when seen in several frames from different positions with a plausible size.
+  - Each POI gets a *standing point* on the navigation grid (walkable, clear line to the object,
+    camera positions that saw it first) and is exported only with a route when `navmap.route`
+    finds one from the first camera position. No standing point means no route, not a guess.
+  - Rooms are the walkable grid cut at doorway-like bottlenecks (watershed on clear width);
+    names are proposed from contents and are low-confidence on purpose.
+  - Venue names are manual (`pois_manual.json`), merged on every run; ids are class + centre on a
+    0.5 m grid so edits stay attached.
+  - Search is plain text (normalise, stem, typo tolerance, synonyms, "X in ROOM") with rules short
+    enough to port: `nav_demo.html` repeats the search and the A* planner in JavaScript and a test
+    compares both with Python's under Node.
+- **Rationale and trade-offs:** no new model, no download, no cloud. `min_frames` 8 (not 3): with 3,
+  one POI in three was wrong on the hostel capture. Objects the segmenter misses (or calls by
+  another name) are missed; size words only when measured. Standing points need walkable cells
+  near the object, so captures with a thin walkable strip give few reachable POIs.
+- **Affected components:** new `pois.py`, `pois_rooms.py`, `pois_search.py`, `pois_export.py`,
+  `templates/nav_demo.html`, `scripts/pois.py`, `config.PoiConfig`, `tests/test_pois.py`. No other
+  module changed.
+- **Completion criteria:** tests in `tests/test_pois.py` pass; `scripts/pois.py` on new_home,
+  vyas_room and room_m_block runs with the checks recorded in the report.
+
+## 13-11-26 08:45:52 IST — WP3b: a surface model for 3DGS training (`splat/surface.py`)
+
+- **Status:** adopted on `r2/surface` as switches, all off by default; the recommended
+  combination waits for the 10k-step A/B on three captures.
+- **Decision:** stay on the 3DGS rasteriser and add 2DGS/PGSR-style terms, each behind
+  its own switch: flat Gaussians (`flatten_weight`: mean shortest/middle axis, only the
+  shortest axis gets a gradient), one extra rasterisation per step with per-Gaussian
+  features (disc normal = shortest axis flipped to the camera, and z²) blended with the
+  colour weights (`render_surface`), depth–normal consistency on every covered pixel
+  (`depth_normal_weight`), depth spread std(z)/z along the ray (`depth_spread_weight`),
+  and the normal prior compared with the rendered disc normals (`normal_prior_target`
+  = gaussian | both | depth). Starts are shares of the run with a linear ramp. Smaller
+  audit items as switches: `constant_trusted_prior` (#6), `textureless_relative` (#3,
+  training's normal weight only; the fusion's own texture gate is unchanged),
+  `scale_regularization_unit=camera_height` (#9), and `bilateral_gsplat` (#4).
+- **Rationale:** the 12-11 splat audit (#2): depth is the mean of Gaussian centre depths,
+  nothing makes Gaussians flat, and the normal prior acts only through finite differences
+  of that depth, so it never turns Gaussians. `rasterization_2dgs` was not adopted: the
+  reflection layer (`splat/reflect.py`), the CPU rasteriser (`splat/raster.py`), carving,
+  the support/viewer code and the PLY readers all assume 3D Gaussians and gsplat's 3DGS
+  `info`; the MCMC strategy would need its own 2DGS checks. The extra pass reuses all of
+  them and also runs on the CPU.
+- **Probe findings (13-11, 3000 steps on room_m_block_v4, `outputs/spacegen/r2/wp3b/`):**
+  the variance form of the depth spread ran away (PSNR 22.0 → 12.7 dB), so the term is
+  now the relative standard deviation. Disc normals supervised by the prior without
+  flattening and consistency make walls bumpier (normal noise 11.7° → 26.2°, "both"
+  14.7°). Depth–normal consistency alone leaves per-view flatness unchanged but lowers
+  the world-space RMS of walls (one plane fitted over all held-out views) by 9% and the
+  offsets between views by 27%. The older, flatter arm (`mvsa_planar`) owes its walls
+  to per-frame planes fitted to MVSAnywhere depth: they cover 84% of wall, floor and
+  ceiling pixels against 52% for world planes, and give 20% lower world-space RMS with
+  the fused prior too; the fused prior's own weights there (depth 0.94, normal 0.80)
+  are not lower than the old prior's.
+  The old arm's door is ridged with wood grain in its normal map (door pixels are not in
+  the flatness regions); with flattening, consistency and depth spread the door and
+  walls are smooth and disc normals agree with depth normals. Flattening + consistency
+  0.05 + spread 0.3 lowers the SfM depth error 20%, the cross-view p90 from 0.5% to
+  0.3% and world-space wall RMS 13%, with held-out PSNR within noise; holes in stepped
+  views rise from 6.3% to 6.8%. Together with per-frame planes on MVSAnywhere depth:
+  world RMS −22%, per-view flatness 0.0081, normal noise 10.4° (old arm 8.5°), PSNR
+  −0.5 dB. The extra pass costs ×1.8–2.6 per render step (480–1920 px). gsplat's
+  `rasterization_2dgs` on the same model: ×7–9 per step.
+- **Recommendation for the 10k A/B:** `flatten_weight=0.1`, `depth_normal_weight=0.05`,
+  `depth_spread_weight=0.3`, `normal_prior_target=depth`; per-frame planes need the
+  plane fit to use the same stereo as the fusion (a `planar.py` change, not made here).
+- **Affected components:** `splat/surface.py` (new), `splat/train.py`, `config.py`.
+- **Completion criteria:** GPU tests on synthetic walls (`tests/test_surface.py`);
+  3000-step probes on room_m_block_v4 scored with `scripts/scoreboard.py`
+  (`outputs/spacegen/r2/wp3b/`); then the user's 10k A/B.
+## 12-11-26 19:00:00 IST — spacegen WP1: floor = lowest real surface; scale with evidence
+
+- **Status:** adopted on branch `r2/floor-scale`; A/B (retrain on the new frame) pending.
+- **Decision:** `spacegen.floor` replaces "the horizontal plane with most SfM points".
+  Sequential RANSAC finds horizontal layers below the cameras (tolerances in camera
+  heights, re-estimated until the camera height settles). A layer counts as a surface
+  only if it is ≥ 2× denser than parallel slabs 3–4 inlier widths away. Reflections are
+  rejected by three cues: mirror image of real points across a higher surface (vs a
+  shifted control), ≥ 80% of its plan cells under a higher surface (seen "through" an
+  opaque floor), or tracks < half the capture median below another surface. The floor
+  is the lowest surface; a higher one wins only when more cameras stand directly over
+  it *and* those cameras are raised above the lower one by ≥ half the gap (a floor
+  level; over a bed people do not raise the phone), or when it has ≥ 2× the lower one's
+  area and more cameras over it (furniture is smaller than its floor; coorg's mat
+  corridor, sunk 0.38 camera heights by the solve, otherwise won). Dense depth (MVSAnywhere, else own
+  MVS + fitted mono) is optional extra evidence. `scene_frame.json` v2 adds
+  `floor_confidence`, `floor_evidence`, `scale`. `spacegen.scale`: metres per unit from
+  the camera-height prior (1.5 ± 0.15 m) and pluggable `ScaleVote`s; DAV2-Metric is
+  reported but not used.
+- **Rationale and trade-offs:** physical cues (nothing is seen below a floor; people hold
+  the phone at their height above what they stand on) do not depend on texture.
+  Evidence on 12-11: vyas_room camera height 1.720 → 2.795 (×1.62, up 2.2°), m-block
+  8.060 → 13.368 (×1.66, up 3.3°), new_home unchanged (×1.002, 0.02°); overlays in
+  `outputs/spacegen/r2/wp1/`. Risk: a lower level visible only through an opening with
+  no camera over it would be taken as the floor.
+- **Affected components:** `floor.py`, `scale.py`, `scene_frame.py`,
+  `scripts/mvsanywhere_export.py`; every length in camera heights downstream grows ×1.6
+  on vyas_room and m-block (thresholds to re-check listed in the WP1 report).
+- **Completion criteria:** floor on the real floor in all captures (overlays), up within
+  0.5° of the hand refit; tests for bed, glossy floor, sparse floor, two levels, pitched
+  phone; A/B on the same cameras and held-out views before merging.
 
 ## 12-11-26 18:37:32 IST — WP2: one fused depth prior per image (`depth_fusion.py`)
 
@@ -116,7 +435,68 @@ Record substantive decisions and their implementation steps here before executio
 - **Affected components:** `depth.py`, `depth_fusion.py`, `mvs.py` (gap seeds),
   `splat/train.py` (prior loading and weights only), `splat/init.py`, `splat_stage.py`,
   `config.py`.
+## 12-11-26 13:30:00 IST — spacegen WP3a: world-space wall, floor and ceiling planes
 
+- **Status:** implemented behind `splat.planar_world` (default true, used only with
+  `splat.planar_prior=true`); A/B pending.
+- **Decision:** replace the per-frame RANSAC planes with one plane per physical surface
+  in world space (`spacegen.planar`): per-frame hypotheses → up by voting among floor
+  and ceiling hypotheses → hypotheses facing against their label dropped → clustering
+  (same side, 8°, 2 % trusted / 5 % mono offset, touching extents) → robust refit
+  (stereo + SfM first) → gated regularities (level, one level, vertical, Manhattan) →
+  rendered per frame where the pixel's own depth agrees; float32 targets; `planes.json`
+  for navigation and openings.
+- **Rationale:** per-frame planes of one wall disagree by ~2 % of depth (audit_splat §1)
+  and float16 storage adds 2.6° normal noise (§5).
+- **Affected components:** `planar.py`, `config.py` (`planar_world`,
+  `planar_keep_stereo`), `splat_stage.py`; `splat/train.py` unchanged.
+
+## 12-11-26 12:14:48 IST — spacegen WP4: openings decided from geometry (mirror / glass / doorway / unknown)
+
+- **Status:** adopted (branch `r2/openings`); steps 1 and 2 done; step 3 (openings from SfM rays on wall planes, B2 of the audit) not started.
+- **Decision:** the segmenter only proposes openings; `reflectors.decide` labels each one
+  `mirror`, `glass`, `doorway` or `unknown` from the capture's own geometry, may abstain,
+  and only a confirmed mirror is opaque. Step 1 (removes every wrong opaque decision seen):
+  - mirror check (`mirror_symmetry`): the control moves the reflection ±0.25 camera heights
+    along the plane normal (keeps floor, ceiling and side walls, as a doorway does);
+    score (raw − control) / (1 − control); only points ≥ 0.3 camera heights behind the
+    plane; the front cloud is SfM points, never depth seeds (the window matched its own
+    surface at 0.48);
+  - doorway veto first: consecutive cameras crossing the plane inside the opening, or
+    ≥ 5 and ≥ 10% of the SfM points behind it also observed from the far side;
+  - glass only with no mirror image *and* a sill (lower edge < 0.8 camera heights below
+    the median camera), otherwise `unknown`;
+  - Fresnel f0 0.8 only for confirmed mirrors (`carve.start_mirror_f0`); the viewer bake
+    applies f0 once and makes the surface's stack of overlapping Gaussians let
+    strength · f0 through (one Gaussian at α(1 − s·f0) left ~0.3 instead of 0.5 at f0 0.5);
+  - deterministic majority label; the 4-plane cap moves to `layer_planes` (after the
+    decision; every confirmed mirror kept; doorways never in the reflection layer, but in
+    `reflectors.json` for navigation). `VERSION` 4; `read_reflectors` reads older files.
+- **Step 2 (done):** ring planes from one depth source, facing the camera, no region
+  touching the image border; merge per wall, split where ≥ 0.2 camera heights of wall lie
+  between regions; every training frame segmented; C1 searches the plane (yaw ±12°,
+  offset ±0.3) and a mirror needs ≥ 0.25 at the match distance and at twice it, ≥ 200
+  points behind, and the segmenter's `mirror` label or ≥ 0.15 at its fitted plane (the
+  search alone found floor-to-ceiling glass doors at 0.57–0.73). Not used: C3 (the
+  segmenter labels the photographer seen in a mirror as `mirror`).
+- **Results (12-11, `outputs/spacegen/r2/wp4/`, hand labels `labels_<run>.json`,
+  `detection_table.txt`):** zero wrong opaque planes on vyas_room, new_home, m-block and
+  coorg, with own MVS and MVSAnywhere depth, at the estimated and the corrected camera
+  height (the old check made ≥ 5: vyas window, m-block transom and window, new_home
+  smoked-glass cabinet). Mirrors confirmed: own MVS 4 of 5 hand-labelled (vyas 2/2,
+  m-block 1/1, new_home 1/2); MVSAnywhere 0 of 5 at the estimated height, 1 (vyas
+  dressing mirror) at the corrected one: its depth through mirrors gives few points
+  behind. One doorway (new_home archways, walk-through) found; the archways are mostly not
+  proposed by the segmenter. The bed-top floor changes vyas decisions (corrected height:
+  a fragment of the wardrobe mirror becomes `glass`, the MVSAnywhere dressing mirror is
+  confirmed).
+- **Rationale:** an opaque plane drops seeds and carves Gaussians behind it; a wrong one
+  deletes real rooms (new_home −1.4 dB). Abstaining costs only a missed mirror.
+- **Affected components:** `reflectors.py`, `splat_stage.py` (SfM count, `layer_planes`),
+  `splat/carve.py`, the reflection hook in `splat/train.py`, tests.
+- **Completion criteria:** synthetic regression tests per observed failure; on the hand
+  labels of vyas_room, new_home, m-block (and coorg), zero wrong opaque planes with both
+  depth sources.
 ## 12-11-26 07:15:00 IST — spacegen Round 2: geometry-first architecture
 
 - **Status:** adopted; built in work packages on branches off `feat/r2-glass-mirrors`,
@@ -158,6 +538,15 @@ Record substantive decisions and their implementation steps here before executio
     becomes a normal stereo source of the depth stage, not a twin run.
   - **WP3 training geometry** (`splat/train.py`, `planar.py`): from the training audit
     (flat Gaussians, depth-normal consistency, plane masks, block seams).
+  - **WP3 training geometry** (training audit, 12-11): (a) `planar.py`: one plane per
+    wall / floor / ceiling in world space, rendered into each frame (per-frame planes
+    disagree by 2–3% between frames; own stereo by 0.5%), stereo kept where it agrees,
+    float32 targets; (b) `splat/train.py`, `splat/model.py`: a surface model — flat
+    Gaussians, normals from their orientation, depth–normal consistency, a distortion
+    term (gsplat's 2DGS rasteriser or the PGSR terms on 3DGS); (c) bilateral grid: its
+    smoothness term is 10³–10⁴× weaker than gsplat's and has no warm-up (cause of the
+    2–4 dB loss); (d) texture weight by relative contrast (wood-grain ridges on doors);
+    (e) captures up to ~1000 frames as one model, seed repeats.
   - **WP4 openings** (`reflectors.py`, `splat/carve.py`, `splat/reflect.py`): fair
     control (shift along the normal), only points well behind the plane, doorway veto
     (cameras walk through, or the far side sees the same points), plane search for
@@ -262,6 +651,21 @@ Record substantive decisions and their implementation steps here before executio
   - Reflector detection is the weak link: 3–5 sampled frames per mirror, plane fits
     that change with the depth source, archways and windows mixed with mirrors.
     Carving stays opt-in until detection is reliable.
+
+## 11-11-26 16:49:26 IST — Preserve splatting experiment records and configuration
+
+- **Status:** Adopted at the user's request.
+- **Decision:** Commit the historical documentation, the three capture/training configurations and `pyproject.toml` changes. Leave the follow-up implementation, tests and `uv.lock` changes uncommitted.
+- **Rationale:** Preserve the experiment settings, outcomes and lessons without incorporating the experimental adapters, navigation correction or checkpoint-continuation implementation into repository history.
+- **Handoff:** `STATE.md` explicitly records that the supporting follow-up code is absent from the committed repository. Commands and verification reports in these documents describe the historical local worktree, not the capabilities of this revision.
+
+## 11-11-26 16:49:26 IST — Reject premature geometric-fidelity follow-up
+
+- **Status:** Rejected at the user's request; supersedes the two local geometry/fusion plans below.
+- **Decision:** Retain only this plan record of the fixed-reference visibility, bounded local geometry and TSDF follow-up. Its supporting implementation and tests are not included in the committed repository; the local worktree changes remain uncommitted. This archival commit does not include the follow-up changes in `REFINEMENT.md`.
+- **Rejection rationale:** This was a flawed concept for Round 1: the pipeline was rushed into enforcing geometric fidelity when that was not required for the Round 1 submission. It introduced premature geometry correction and fusion work instead of serving the submission's actual scope. This is a rejection of the approach for that scope, not merely a request for more optimization.
+- **Recorded outcome:** The initial local-geometry run was invalidated by a double-applied reference correction. Corrected pose-only and joint results were subsequently rejected by the user; localized appearance or consistency metrics did not justify adopting the approach. Scale-only was not user-rated, and TSDF visual acceptance was pending in the historical record.
+- **Preservation boundary:** Earlier committed multi-view refinement code remains in history. The additional local-controls optimizer changes, visibility/geometry runner, fusion implementation and follow-up tests described by these plans are absent from this committed revision.
 
 ## 04-11-26 05:39:03 IST — spacegen: no close-ups in look-arounds or at the ends of the walk
 
@@ -1247,6 +1651,15 @@ Record substantive decisions and their implementation steps here before executio
   error. Held-out PSNR/SSIM on the shared validation frames is clearly above 17.0 dB /
   0.59. Held-out renders and novel views are inspected visually. Tests on real data pass.
 
+## 27-10-26 02:30:17 IST — Geometry-initialized Gaussian splatting
+
+- **Status:** Adopted; code authoring only, runtime verification deferred to the development server.
+- **Decision:** Implement `src/splatting` on `feat/splatting`, consuming a versioned JSON manifest of RGB images, decoded VGGT camera-head extrinsics/intrinsics, refined camera-Z depth and refined world-space point maps. Use PyTorch and gsplat 1.5.3 for geometry-initialized, RGB/depth-supervised 3D Gaussian optimization. Keep cameras fixed. Provide `src/rendering`, offline rendering, and a Python-launched Viser viewer using the same full spherical-harmonic renderer.
+- **Rationale and trade-offs:** The upstream files are on an inaccessible development server, so define the handoff explicitly rather than guessing its filenames. Preserve source identities, image transforms, world coordinates and arbitrary reconstruction scale. Initialization uses training views only, confidence/validity filtering, reprojection and multiview depth checks, bounded sampling, voxel fusion and nearest-neighbor scales. A temporal holdout measures novel-view appearance without feeding its geometry into initialization. CUDA execution belongs exclusively to the development server; no third-party compute is involved.
+- **Affected components:** `src/splatting/`, `src/rendering/`, root training/rendering/viewing scripts, `configs/gaussian_splatting.toml`, optional dependencies, tests, and splatting/architecture/state documentation.
+- **Implementation steps:** Define strict contracts/configuration; implement memory-bounded geometry loading and initialization; add RGB/SSIM and decaying relative depth losses, capped adaptive refinement, resumable checkpoints and standard SH PLY; share differentiable rendering with the viewer; write real-implementation tests and server commands.
+- **Completion criteria:** Code and tests are written, statically reviewed, and documented. Dependency resolution, lint, tests, CUDA compilation, actual VGGT integration, reconstruction quality and visual inspection remain explicitly unverified until run on the development server. Do not execute project code, install dependencies, train or render on the authoring machine.
+
 ## 26-10-26 19:11:38 IST — Loop closure for global camera drift (two compared methods)
 
 - **Status:** Adopted for implementation on `feat/LoopClosure` (based on `fix/recon-section-alignment`).
@@ -1304,6 +1717,25 @@ Record substantive decisions and their implementation steps here before executio
 - **Completed:** B (from baseline) is adopted as the camera solution. A and M are retained
   as compared, documented arms. Results and limitations are in
   [LOOP_CLOSURE.md](LOOP_CLOSURE.md) and [STATE.md](STATE.md).
+
+## 26-10-26 18:08:11 IST — Use bounded UniformTSDF for local ROI fusion
+
+- **Status:** Historical plan; rejected by the 11-11-26 scope review above. At adoption, the real backend smoke test was reported and the full C comparison had not run.
+- **Evidence:** Open3D 0.20 `ScalableTSDFVolume` produced zero active voxels for a real uniform-plane probe across sampling strides 1/4, resolutions 8/16/32 and RGB8/NoColor. `UniformTSDFVolume` integrated the same real RGB-D input, producing 21,504 active points. The saved probe is `outputs/coorg_bnb/geometry_experiments_20261026/tsdf_smoke_debug/tsdf_backend_probe/probe.json`. The analytic-corner test now checks mesh world coordinates.
+- **Decision:** For C use the genuine `UniformTSDFVolume` backend in bounded local cubes of resolution 128 and 192, over a fixed-reference ROI covering active source intervals 90–120 s and 155–176 s. Geometry remains in arbitrary scene units; use a four-voxel truncation distance. Apply explicit q25 eligibility identically to reference-control and local-joint inputs; do not clamp far depth. Save outside-ROI unfused context separately. Describe the backend as bounded UniformTSDF, not as a successful/complete `ScalableTSDFVolume` implementation or whole-scene fusion result.
+- **Rationale and trade-offs:** The scalable backend did not integrate even controlled real plane evidence in this environment, while UniformTSDF integrated the same data. Bounded local ROIs permit a real TSDF experiment without pretending scalable whole-scene fusion works. Keep fusion separate from geometry correction and compare equal eligible evidence.
+- **Affected components:** C-arm implementation/tests and catalog under the shared geometry experiment root; no original input or other-agent checkout changes.
+- **Implementation steps:** Confirm analytic corner world-coordinate behavior; integrate reference control and B local-joint inputs at both resolutions with identical eligibility; save ROI and outside context distinctly; report actual meshes, support and holdout metrics.
+- **Completion criteria:** Both resolutions export real outputs for both conditions, eligibility/provenance match, analytic mesh-coordinate test passes, and limitations plus independent holdout outcomes are reported. No metric-ground-truth claim.
+
+## 26-10-26 15:45:22 IST — Controlled geometry and fusion experiments
+
+- **Status:** Historical plan; rejected by the 11-11-26 scope review above. Implementation and runs were pending when this entry was first recorded.
+- **Decision:** In this experimental `fix/recon-mv-refinement` worktree, conduct A: fixed dense-reference poses/depths with visibility/support diagnostics only (no optimization); B: bounded local pose-only, scale-only and joint arms, warm-started from reference geometry with inactive frames frozen; C: TSDF fusion comparing reference control and local-joint geometry under identical eligibility at two resolutions. Use fresh outputs `00_integration/`, `01_fixed_visibility/`, `02_local_geometry/` and `03_tsdf/` under the shared geometry experiment root. The preferred reference is `dense_links_v2/geometry_after.ply`; its single-layer dining wall and improved wall behind the person are promising localized gains, not whole-scene acceptance. `dense/point_cloud.ply` and `constrained_pose` (selected identity) are not preferred.
+- **Rationale and trade-offs:** Separate integration, fixed-geometry visibility, local correction and fusion effects. Do not force loops; preserve good entrance/dining geometry; compare identical source pixels and eligibility; do not claim metric ground truth. The 160–162 s raw decode/rotation/model pixels were verified correct, but selection/model conditioning remains a possible, unproven factor; do not claim established causation.
+- **Affected components:** Experimental geometry implementation/tests and catalog only in this worktree. Never edit the original checkout or other-agent code/config/docs. No GPU inference while another agent is using the GPU.
+- **Implementation steps:** Implement and test fixed-reference diagnostics, bounded local pose/scale/joint refinements, then reference-vs-candidate TSDF at two resolutions. Use fresh independent holdouts; record exact inputs/hashes, commands, changed variables, outputs and acceptance metrics. C follows B. A/B may run in parallel on CPU.
+- **Completion criteria:** All arms have reproducible real results, independent holdout gates, same-pixel comparisons, unchanged frozen inputs and explicit limitations. No candidate is called accepted solely from localized visual gain.
 
 ## 25-10-26 18:53:36 IST — Failed COLMAP reconstruction experiment on the M Block room
 
@@ -1373,15 +1805,6 @@ Record substantive decisions and their implementation steps here before executio
 - **Implementation steps:** Define CPU NumPy output contracts; implement lazy model loading, CUDA precision selection, camera decoding and depth unprojection; adapt ordered geometry/appearance records; save arrays/provenance plus PLY; provide Open3D viewing of new or existing PLY files.
 - **Dependency boundary:** Load the checked-in VGGT submodule lazily and declare its inference runtime dependencies explicitly. Avoid installing its upstream demo stack or its conflicting `numpy<2`/GUI OpenCV requirements into the frozen preprocessing environment. Keep Open3D separately installable for CPU-only viewing of an exported cloud.
 - **Completion criteria:** Focused image-transform, geometry, filtering, preprocessing-handoff and serialization tests pass without a fake model; lint passes; CLI help and import checks run locally. Pretrained CUDA inference and interactive reconstructed-scene inspection are explicitly recorded as not run on this laptop.
-
-## 27-10-26 02:30:17 IST — Geometry-initialized Gaussian splatting
-
-- **Status:** Adopted; code authoring only, runtime verification deferred to the development server.
-- **Decision:** Implement `src/splatting` on `feat/splatting`, consuming a versioned JSON manifest of RGB images, decoded VGGT camera-head extrinsics/intrinsics, refined camera-Z depth and refined world-space point maps. Use PyTorch and gsplat 1.5.3 for geometry-initialized, RGB/depth-supervised 3D Gaussian optimization. Keep cameras fixed. Provide `src/rendering`, offline rendering, and a Python-launched Viser viewer using the same full spherical-harmonic renderer.
-- **Rationale and trade-offs:** The upstream files are on an inaccessible development server, so define the handoff explicitly rather than guessing its filenames. Preserve source identities, image transforms, world coordinates and arbitrary reconstruction scale. Initialization uses training views only, confidence/validity filtering, reprojection and multiview depth checks, bounded sampling, voxel fusion and nearest-neighbor scales. A temporal holdout measures novel-view appearance without feeding its geometry into initialization. CUDA execution belongs exclusively to the development server; no third-party compute is involved.
-- **Affected components:** `src/splatting/`, `src/rendering/`, root training/rendering/viewing scripts, `configs/gaussian_splatting.toml`, optional dependencies, tests, and splatting/architecture/state documentation.
-- **Implementation steps:** Define strict contracts/configuration; implement memory-bounded geometry loading and initialization; add RGB/SSIM and decaying relative depth losses, capped adaptive refinement, resumable checkpoints and standard SH PLY; share differentiable rendering with the viewer; write real-implementation tests and server commands.
-- **Completion criteria:** Code and tests are written, statically reviewed, and documented. Dependency resolution, lint, tests, CUDA compilation, actual VGGT integration, reconstruction quality and visual inspection remain explicitly unverified until run on the development server. Do not execute project code, install dependencies, train or render on the authoring machine.
 
 ## 21-10-26 02:39:40 IST — Reject descriptor-ambiguous repeated structures
 

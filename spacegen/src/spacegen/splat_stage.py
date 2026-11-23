@@ -55,9 +55,23 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
             log(f"depth fusion: {stereo} is missing; images use monocular depth only")
         log(f"depth fusion on, stereo source {fusion.stereo}")
     if config.splat.planar_prior and depth_dir is not None and not finished:
-        from .planar import planar_priors
+        from .planar import WorldSettings, planar_priors
 
-        planar_priors(solution, train, depth_dir, device, log)
+        frame = None
+        if config.splat.planar_world:
+            from .scene_frame import run_frame
+
+            frame = run_frame(Path(depth_dir).parent, solution.cameras)
+        planar_priors(
+            solution,
+            train,
+            depth_dir,
+            device,
+            log,
+            world=config.splat.planar_world,
+            settings=WorldSettings(keep_stereo=config.splat.planar_keep_stereo),
+            frame=frame,
+        )
     transients = config.splat.transient_views > 0 and depth_dir is not None and not finished
     if transients:
         from .transients import find_transients
@@ -93,16 +107,21 @@ def build_splat(solution: Solution, output: Path, config: PipelineConfig, depth_
             solution = drop_flagged_seeds(solution, sfm_points, depth_dir, log)
     reflectors = None
     if config.splat.reflections and not finished:
-        from .reflectors import find_reflectors
+        from .reflectors import find_reflectors, layer_planes
 
-        reflectors = find_reflectors(
-            solution,
-            train,
-            depth_dir,
-            device,
-            log,
-            glass=config.splat.glass_reflectors,
-            floor=config.splat.floor_reflector,
+        # All openings (doorways too) stay in depth/reflectors.json for navigation; the
+        # reflection layer gets the floor, mirrors, glass and undecided planes.
+        reflectors = layer_planes(
+            find_reflectors(
+                solution,
+                train,
+                depth_dir,
+                device,
+                log,
+                glass=config.splat.glass_reflectors,
+                floor=config.splat.floor_reflector,
+                sfm_count=sfm_points,
+            )
         )
     if reflectors is not None:
         # Points seen through a floor or mirror are reflections triangulated as a room

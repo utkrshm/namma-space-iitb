@@ -370,6 +370,41 @@ similarities from shared 3D points), for a fine-tune instead of retraining. `vis
 measures each Gaussian's blending weight in the training views and prunes those that
 never show.
 
+### World planes (`spacegen.planar`)
+
+`spacegen.planar` gives every wall face, ceiling and floor level one plane in the SfM
+world, for the splat's depth prior (`splat.planar_prior`) and for the navigation and
+opening stages. Each training frame is segmented (Mask2Former, ADE20K; labels cached in
+`depth/planar_labels/`) and each region gets per-frame RANSAC plane hypotheses. Up and
+the floor come from the scene frame (`scene_frame.run_frame`); hypotheses that face
+against their label by more than 20° are dropped. The floor is the frame's floor plane,
+supported by the floor hypotheses at its height. Walls are vertical by construction and
+take a direction: the Manhattan axes (voted from stereo/SfM-anchored fits, refined from
+the groups' own fits) when half the anchored support lies within 5° of them, otherwise
+their own angle group. Per direction and facing (the two faces of a wall face opposite
+ways), hypotheses are clustered by offset in units of their measurement noise (1.5 % of
+distance anchored, 3 % monocular-only) while their extents along the wall touch; a group
+weakly supported by stereo/SfM attaches to an overlapping strong one within 12 %. Each
+regularity (Manhattan axis, vertical, level ceiling) is kept only when the robust
+residual grows by less than 10 % + 0.1 % of depth over the free fit. Extents follow the
+evidence (occupancy grid), not its convex hull. Hypotheses and the agreement test use
+the fused depth (`depth_fusion.fused_prior`). The planes are rendered into every frame
+and each wall, floor or ceiling pixel takes the plane its depth agrees with best, after
+one depth rescale per frame (a frame's depth is off by a few % as a whole):
+stereo-backed depth within 5 %, monocular-only depth within 3 % + 5 % × its textureless
+weight (blank walls trust the plane), no depth next to agreeing pixels. A pixel may take
+another kind's plane under the 5 % test (segmenters call a floor seen from above "wall").
+
+Outputs (`depth/planar/`): `<stem>.npz` with `inverse` (float32 inverse z-depth, SfM
+units, 0 off planes), `planar` (bool) and `plane` (int16 world plane id, −1 none) — the
+contract `splat.train.Priors` reads; `planes.json` (contract in
+`planar.planes_document`: `up`, and per plane `id`, `kind`, `normal` pointing into the
+room, `offset` with `n·x + offset = 0`, `polygon` and `bounds` of the observed part,
+for walls a plan `segment` and `heights`, `frames`, `support` per source, `residual`
+relative to depth, `rules` applied); `summary.json` (mode, settings, counts).
+`splat.planar_world=false` restores the earlier per-frame planes (float16, no
+`planes.json`); the folder holds one mode at a time and is rewritten when it changes.
+
 ### Scene geometry: mesh / TSDF
 
 Explicit geometry represents surfaces and spatial boundaries for collision checking and navigation. A mesh describes surfaces with vertices and faces. A truncated signed distance field (TSDF) stores distances near observed surfaces and can support fusion and mesh extraction. This representation supplies geometric information that a photorealistic rendering alone does not establish.
@@ -390,6 +425,18 @@ The scene database organises named destinations such as reception, meeting rooms
 
 Navigation represents where a visitor can walk and which areas are blocked by walls or furniture. A navigation mesh or graph connects traversable regions and destination locations. A pathfinding method, such as A*, searches this representation to produce a floor-constrained route to a selected POI.
 
+### Navigation map (`spacegen/src/spacegen/navmap.py`)
+
+Command: `uv run python spacegen/scripts/navmap.py RUN [--out DIR]` (CPU, about 2 minutes for 1000 frames). Input: the run's cameras, scene frame (the run's `scene_frame.json` if it is of the current floor rule, else estimated again in memory, never written into the run), per-frame z-depth (`load_depth`: `depth/mvsa/<stem>.npy`, else the stereo-over-mono depth of `reflectors._frame_depth`; optional `depth/confidence/<stem>.npy`) and the mirror/glass/"doorway" planes of `depth/reflectors.json`. Rays from every frame mark voxels (5 cm) seen-free or hit; obstacles are voxels 0.10–1.80 m above the floor; the filmed camera path is always free; unknown is blocked; obstacles are inflated by 0.25 m.
+
+Output `<out>/nav/` (all in the floor frame: x, y metres, z up, floor z = 0; `metres_per_unit` converts world units; `grid.json` holds the world↔floor transform):
+
+- `grid.json`: `origin_xy` (lower-left corner of cell [0, 0]), `cell_m` (0.05), `shape_yx` = [rows, cols], layout, legend, parameters, statistics, components, `camera_path_xy_m` and `camera_path_breaks` (index i: camera i → i+1 is a jump, no ground is marked walked between them; a step over 8× the median step, at least 0.3 m, at most 1 m, is a jump).
+- `grid.npz`: uint8 layers `floor_seen`, `obstacle`, `unknown`, `camera_path`, `walkable`, `other_walkable`, `clearance` (cells), each `[iy, ix]`, row-major, **y up** (row 0 = smallest y); cell centre = `origin_xy + (ix + 0.5, iy + 0.5) * cell_m`.
+- `grid_codes.png`: one byte per cell for browsers (0 unknown, 1 floor not walkable, 2 walkable, 3 obstacle, 4 other component, 5 camera path); **image row r = array row (rows − 1 − r)**. `grid.png`: north-up picture. `routes_demo.json`: sample routes.
+
+Planner (`route(grid, start_xy, goal_xy)`): snap start and goal to the nearest walkable cell (≤ 0.5 m), A* on 8 neighbours with no corner cutting, step cost = length × (1 + 2 × max(0, 1 − clearance / 0.5 m)), then line-of-sight smoothing. The result has the polyline (floor frame and world), length, turn-by-turn steps, or `polyline = None` with a reason. The web viewer ports the same algorithm to JavaScript on `grid_codes.png` + `grid.json` (walkable = code 2 or 5; clearance by a distance transform).
+
 ## User-facing applications
 
 ### Web walkthrough
@@ -399,3 +446,17 @@ The web application presents the visual scene, POI interaction, search and route
 ### Phone navigation: optional AR
 
 The phone-navigation branch represents the optional live-camera AR experience, distinct from mobile web exploration. Localisation connects the phone's current pose to the reconstructed scene so that destination guidance can be placed in the camera view and updated as the user moves.
+
+## Scoreboard (`spacegen/scripts/scoreboard.py`)
+
+One command scores a trained splat arm on image quality (from `metrics.json`) and geometry
+(depth against SfM points, wall/floor/ceiling flatness and normal noise, cross-view depth
+consistency, world-level plane flatness pooled over views, off-path holes and floaters,
+mirror shares) and compares arms with a paired
+bootstrap over held-out frames. Contract: input is a run folder with `exp/<arm>/splat/`, a
+scene frame (`--frame`, default the run's, else estimated; recorded in the output), and one
+mirror reference per run in `scripts/scoreboard_refs/<run>.json` (planes in the format of
+`scene.reflectors.json` plus kind and checked label; `make-reference` copies an arm's planes
+for a person to edit). Output goes only to `--out`: `<arm>/scoreboard.json`, `scoreboard.md`,
+`scoreboard.csv`, `contact_sheet.jpg`. `compare --repeat A B` takes the run-to-run noise from
+two repeats of one training. Metric definitions are in the script docstring.

@@ -31,9 +31,9 @@ whole-package hash is audit metadata, not an instruction to invalidate every pas
 ### Optional revisit matching
 
 ```sh
-uv sync --extra revisits
-uv run --extra revisits namma-preprocess videos/coorg_bnb.mp4
-uv run --extra revisits pytest -ra
+uv sync --group dev
+uv run namma-preprocess videos/coorg_bnb.mp4
+uv run pytest -ra
 ```
 
 This installs DINOv2, ALIKED and LightGlue dependencies. Model weights must be

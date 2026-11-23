@@ -11,8 +11,7 @@ uses VGGT only as an independent check. The decision record is in
 ## Setup
 
 ```sh
-uv sync --extra alignment --extra reconstruction --extra viewer --extra revisits --extra floor \
-  --extra splatting-viewer --extra sfm --group dev
+uv sync --extra reconstruction --extra viewer --extra splatting-viewer --extra sfm --group dev
 ```
 
 `pycolmap` (CPU wheel, with GLOMAP's global mapper) does the mapping. ALIKED/LightGlue and

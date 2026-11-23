@@ -1,6 +1,7 @@
 """Short A/B splat trainings on a finished run, and per-frame comparisons.
 
-    uv run --no-sync python scripts/experiment.py train RUN NAME [--steps N] [--set splat.x=y]
+    uv run --no-sync python scripts/experiment.py train RUN NAME [--steps N] [--preset NAME]
+        [--set splat.x=y]
     uv run --no-sync python scripts/experiment.py compare RUN BASE NAME [NAME ...]
 
 ``train`` reuses RUN's frames, cameras (with re-sliced extra frames), depth and MVS, and
@@ -18,14 +19,20 @@ from pathlib import Path
 import numpy as np
 
 from spacegen.config import PipelineConfig, parse_overrides
+from spacegen.presets import PRESETS, preset_overrides
 
 
-def train(run: Path, name: str, steps: int, overrides: list[str]) -> None:
+def train(
+    run: Path, name: str, steps: int, overrides: list[str], preset: str | None = None
+) -> None:
     from spacegen.reslice import run_solution
     from spacegen.splat_stage import build_splat
 
     config = PipelineConfig.from_dict(json.loads((run / "config.json").read_text()))
-    sections = parse_overrides(overrides)
+    # The preset first, then --set: an explicit override wins over the preset.
+    sections = preset_overrides(preset) if preset else {}
+    for section, values in parse_overrides(overrides).items():
+        sections.setdefault(section, {}).update(values)
     splat = sections.setdefault("splat", {})
     splat["steps"] = steps
     # Densification stops at the same share of the run as in the full training (25k of
@@ -35,7 +42,9 @@ def train(run: Path, name: str, steps: int, overrides: list[str]) -> None:
     output = run / "exp" / name
     output.mkdir(parents=True, exist_ok=True)
     (output / "config.json").write_text(json.dumps(config.to_dict(), indent=1) + "\n")
-    (output / "overrides.json").write_text(json.dumps({"steps": steps, "set": overrides}) + "\n")
+    (output / "overrides.json").write_text(
+        json.dumps({"steps": steps, "preset": preset, "set": overrides}) + "\n"
+    )
     metrics = build_splat(run_solution(run), output, config, run / "depth", "cuda:0", print)
     print(json.dumps(metrics.get("val"), indent=1))
 
@@ -78,6 +87,7 @@ def main() -> None:
     trainer.add_argument("name")
     trainer.add_argument("--steps", type=int, default=10_000)
     trainer.add_argument("--set", action="append", default=[])
+    trainer.add_argument("--preset", choices=sorted(PRESETS), help="named set of settings")
     comparer = commands.add_parser("compare")
     comparer.add_argument("run", type=Path)
     comparer.add_argument("base", help='an experiment name, or "." for the run itself')
@@ -85,7 +95,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command == "train":
-        train(args.run.resolve(), args.name, args.steps, args.set)
+        train(args.run.resolve(), args.name, args.steps, args.set, args.preset)
     else:
         compare(args.run.resolve(), args.base, args.names)
 

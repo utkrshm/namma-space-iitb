@@ -2,7 +2,50 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `04-11-26 05:06:30 IST`
+**Last updated:** `18-11-26 02:02:51 IST`
+
+## Experimental DA3 comparison (18-11-26 01:48 IST)
+
+The corrected DA3 / own MVS / fresh MVSAnywhere report and nonvisual scripts are
+archived under [experiments/da3](../experiments/da3/README.md), with an isolated
+uv `da3` group. The group synced and the real DA3 API imported; relocated
+verification passed against 36 historical references. One actual DA3-BASE
+reference was rerun on the GPU in the new group: raw depths and confidence for
+all seven views matched the stored arrays bitwise. The full benchmark was not
+rerun, and inputs, weights and artifacts are external.
+This is not a production backend change; see the report for measurement limits.
+
+**Review fixes (18-11-26):** restored the tracked VGGT submodule mapping;
+initial DA3 evaluation no longer requires old cached MVSAnywhere maps. A real
+12-reference Vyas run completed with that cache absent, and own-MVS cross-view
+statistics match the historical report. The manifest now locates and requires
+the auxiliary Torch Hub weights; both historical checkpoint hashes were checked.
+The initial two-arm metrics remain superseded; the full corrected three-scene
+comparison was not rerun.
+
+## Dependency baseline
+
+The root project now installs the shared Torch/Torchvision, SciPy, LightGlue,
+Kornia, Hugging Face Hub, Transformers and setuptools stack as core dependencies.
+Feature-only extras remain for gsplat/PLY support, reconstruction utilities,
+Open3D, Viser and pycolmap. `spacegen` uses the same shared library ranges and
+retains its optional diffusion-fill extra. Both lockfiles resolve with all
+remaining extras and the dev group. The lock targets Linux CUDA 12.6 wheels;
+the machine's NVIDIA driver must be checked before running CUDA workloads.
+
+LightGlue upstream still declares `opencv-python`, so all-extras resolution
+includes it alongside `opencv-python-headless`; its upstream source is retained
+at the user's direction.
+
+## Challenge Status
+
+- **Round 1 (reconstruction and roaming):** submitted 31-10-26 from branch `r1-submission`
+  (commit `5814b19`). Results announced 10-11-26: **the team qualified for Round 2.**
+- **Round 2 (POIs and navigation):** in progress; submission due 30-11-26.
+- **Round 2 focus:** the reconstruction must now be *geometrically accurate* (true floor
+  plane, straight walls, correct obstacle positions, metric scale), since POIs, spatial
+  search and walkable floor paths are built on that geometry. Plans and documentation for
+  this will be updated separately.
 
 ## Current Focus
 
@@ -29,6 +72,30 @@ independent stereo-first pipeline; its artifacts remain in `expanded/`. Historic
 MVSAnywhere cache provenance indicates camera-height scaling, not a used metric-mono
 vote, but is not cryptographically verifiable. No production pipeline changes or GPU
 jobs were made.
+**Round 2 one-command pipeline (13-11-26 23:59 IST, branch `r2/stages`):** `uv run spacegen run VIDEO --out RUN
+--preset round2 --until viewer_bundle` now makes the twin, `nav/`, `pois/` + `nav_demo.html` and
+`viewer/nav_bundle.json` (new stages `navmap`, `pois`, `viewer_bundle` after `splat`; `--from`/`--until`;
+stage records `stage.json`; they also run when the splat is skipped or failed). `depth.stereo = mvs |
+mvsanywhere | auto` runs MVSAnywhere (non-commercial weights) as a subprocess in its own environment,
+resumable per image, with a fallback to own MVS. `--preset round2` sets the validated geometry switches
+(defaults unchanged). Validated on a twin of `vyas_room_r2` (nav grid identical to the script on the same
+inputs, 29 POI ids equal to the script's and to `r2/wp6`; rerun skips all three stages) and a killed and
+resumed MVSAnywhere run of 6 images; tests in `spacegen/tests/test_stages.py` (synthetic COLMAP run).
+Not run: the sfm, depth and splat stages through the new pipeline code, and a full `--preset round2`
+training. See `spacegen/README.md` (quickstart, stages, licences).
+
+**Viewer kit (13-11-26 19:00 IST, branch `r2/viewer-kit`):** `spacegen/viewer_kit/` gives the
+web viewer search, picking, routes, a guided walk and collision (`navkit.js`, three.js helpers, demo page)
+from one `nav_bundle.json` per scene (`scripts/export_viewer_bundle.py`). Tested under Node against the
+Python planner and search on three real bundles; the floor to viewer mapping is proven against the viewer's
+own builder on `room_m_block_v4`. Not run in the real viewer or a browser with three.js; open questions in
+`spacegen/viewer_kit/README.md`.
+
+**Round 2 WP1 (12-11-26 19:00 IST, branch `r2/floor-scale`):** the floor is now the
+lowest real surface (`spacegen.floor`), not the bed top: camera height ×1.62 on
+vyas_room, ×1.66 on m-block, new_home unchanged; `scene_frame.json` v2 records the
+evidence and a metres-per-unit estimate. Existing runs' v1 files are remade on next use;
+an A/B retrain on the new frame has not run yet.
 
 **Blocker (since 03-11-26 ~18:50 IST): the GPU is down.** `nvidia-smi` cannot get a
 device handle and CUDA finds no device; it needs an admin (reset, driver reload or a
@@ -205,6 +272,19 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 - **Reference:** “Depth-scaled fitting and independent interior handoff validation” in [PLANS.md](PLANS.md).
 
 ## Current Progress
+
+### WP3b surface model (`r2/surface`)
+
+- **Recorded `13-11-26 14:12:00 IST`:** `spacegen/src/spacegen/splat/surface.py` and
+  switches in `SplatConfig` (all off by default): flat Gaussians, disc normals and z²
+  rendered in one extra pass, depth–normal consistency, depth spread (relative standard
+  deviation), normal prior on disc normals, constant trusted prior, relative-contrast
+  texture weight, scale regularisation in camera heights, gsplat-style bilateral grid.
+  GPU tests on synthetic walls in `tests/test_surface.py`, `tests/test_bilateral.py`.
+  3000-step probes on room_m_block_v4 and a world-space flatness check in
+  `outputs/spacegen/r2/wp3b/` (`probe_table.md`, `door_normals.jpg`); recommended
+  combination flatten 0.1 + depth–normal 0.05 + depth spread 0.3. The 10k A/B on three
+  captures is not run yet.
 
 ### WP2 depth fusion (`r2/depth-fusion`)
 

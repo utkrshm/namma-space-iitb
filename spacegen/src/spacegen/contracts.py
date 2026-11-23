@@ -5,7 +5,8 @@ Coordinate frames and units
 - **World:** the SfM frame, in arbitrary units (the SfM gauge). After `scene_frame` the
   world is also *gravity-aligned*: +z points up and the floor lies at about z = 0. Lengths
   are then reported in *camera heights* (the median camera height above the floor), the
-  only physical scale a monocular video gives.
+  only physical scale a monocular video gives; ``scene_frame.json`` ``scale`` converts
+  them to metres under a stated camera-height assumption (`spacegen.scale`).
 - **Camera:** OpenCV axes, x right, y down, z forward. ``world_to_camera`` is a 4×4
   matrix mapping homogeneous world points into camera space.
 - **Pixels:** integer coordinates address pixel centres. COLMAP's (0.5, 0.5) centre

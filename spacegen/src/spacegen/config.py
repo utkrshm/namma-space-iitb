@@ -70,6 +70,20 @@ class DepthConfig:
     # fitted relative depth only extrapolates (`spacegen.depth.near_inverse_depth`). Empty:
     # off. Outdoor captures may prefer the Metric-Outdoor variant.
     metric_model: str = "depth-anything/Depth-Anything-V2-Metric-Indoor-Base-hf"
+    # Stereo depth source of the depth stage: "mvs" (own plane sweep, `MvsConfig`; runs only
+    # when ``mvs.enabled``), "mvsanywhere" (MVSAnywhere run in its own Python environment;
+    # an error when the tools below are missing) or "auto" (MVSAnywhere when the tools are
+    # there, else own MVS, with a log line). The MVSAnywhere weights are licensed for
+    # non-commercial use only (`spacegen.stereo`).
+    stereo: str = "mvs"
+    # The MVSAnywhere environment: its Python interpreter, the cloned nianticlabs/mvsanywhere
+    # repository and the weights folder. Empty: the environment variables
+    # SPACEGEN_MVSA_PYTHON, SPACEGEN_MVSA_REPO and SPACEGEN_MVSA_WEIGHTS, else missing.
+    mvsanywhere_python: str = ""
+    mvsanywhere_repo: str = ""
+    mvsanywhere_weights: str = ""
+    mvsanywhere_sources: int = 7  # source images per image
+    mvsanywhere_long_side: int = 640  # network input resolution (pixels, long side)
 
 
 @dataclass(frozen=True)
@@ -154,6 +168,12 @@ class SplatConfig:
     bilateral_grid: tuple[int, ...] = ()
     bilateral_lr: float = 2e-3
     bilateral_tv_weight: float = 10.0
+    # The grid trained as in gsplat's example (`splat.train.Corrections`): total variation
+    # over every training image's grid each step at ``bilateral_tv_weight`` (not scaled by
+    # appearance_regularization, no L2), the grid held constant over its cells (one
+    # affine map per image) until the first full-resolution step, then its rate warmed
+    # up from 1% over 1000 steps and decayed to 1% at the end. False: the earlier rule.
+    bilateral_gsplat: bool = False
     # Depth prior: L1 between rendered and fitted metric inverse depth (relative to the
     # image's median), or a Pearson correlation for images without a fit. The weight
     # decays exponentially from the first value to the second over the whole run; it
@@ -171,6 +191,13 @@ class SplatConfig:
     # the bending monocular depth there, at full weight and with a normal target on every
     # plane pixel. Off until it beats the default on held-out views.
     planar_prior: bool = False
+    # With the planar prior: one plane per wall, floor and ceiling in world space, fitted
+    # to all frames and rendered into each (world mode); false keeps the earlier planes
+    # fitted per frame. Stereo depth within ``planar_keep_stereo`` (relative) of its world
+    # plane stays the target there; 0 (default) gives every plane pixel the plane: kept
+    # stereo put its noise into the normal target (new_home_r2: p90 16° against 0.02°).
+    planar_world: bool = True
+    planar_keep_stereo: float = 0.0
     # Depth fusion (`spacegen.depth_fusion`): the depth and normal priors and the stereo
     # seed points come from one fused map per image (monocular shape fitted to stereo in
     # a sliding window, raw stereo only on textured pixels, stereo dropped at depth
@@ -199,6 +226,40 @@ class SplatConfig:
     # Stretched one-axis splats streak in off-path views; flat discs are unaffected.
     needle_weight: float = 0.01
     needle_ratio: float = 4.0
+    # Surface model (`spacegen.splat.surface`); every term is off at weight 0. Starts and
+    # the ramp are shares of the run: a term is 0 before its start and reaches its weight
+    # ``surface_ramp`` later, so early optimisation is not frozen.
+    # Flat Gaussians: weight × mean(shortest axis / middle axis).
+    flatten_weight: float = 0.0
+    flatten_start: float = 0.1
+    # Rendered disc normal against the normal of the rendered depth (2DGS consistency).
+    depth_normal_weight: float = 0.0
+    depth_normal_start: float = 0.3
+    # Standard deviation of the centre depths along each ray, relative to depth (one
+    # surface per pixel instead of semi-transparent layers).
+    depth_spread_weight: float = 0.0
+    depth_spread_start: float = 0.1
+    surface_ramp: float = 0.1
+    # What the normal prior is compared with: "depth" (normals of the rendered depth, the
+    # earlier rule), "gaussian" (rendered disc normals, so the prior turns Gaussians) or
+    # "both" (half weight each).
+    normal_prior_target: str = "depth"
+    # The extra surface pass runs every ``surface_every`` steps; terms that need it are
+    # skipped on the other steps.
+    surface_every: int = 1
+    # Stereo and plane pixels keep the full depth prior weight (and planes their normal
+    # weight) for the whole run; only the rest of the prior decays.
+    constant_trusted_prior: bool = False
+    # Texture measured on relative contrast: the gradient of log(grey + 0.02), with scale
+    # ``textureless_relative_gradient`` (0.1 ≈ the absolute 0.05 at mid grey). Dark wood
+    # grain then counts as texture, not as a blank surface.
+    textureless_relative: bool = False
+    textureless_relative_gradient: float = 0.1
+    # Unit of ``scale_regularization``: "world" (SfM units, the earlier rule, 5× stronger
+    # on m-block, whose camera height is 8.13 units, than on vyas-room's 1.72) or
+    # "camera_height" (scales divided by the camera height above the floor; 0.017 there
+    # equals the world default 0.01 on vyas-room).
+    scale_regularization_unit: str = "world"
     # Planar reflections (`spacegen.splat.reflect`): mirrors and glass (and optionally the
     # floor) reflect a mirrored copy of the scene. ``reflect_lr`` is the learning rate of the
     # per-Gaussian strength logits and the per-plane Fresnel f0.
@@ -352,6 +413,63 @@ class DemoConfig:
 
 
 @dataclass(frozen=True)
+class NavmapConfig:
+    """Walkable-area grid and route planner (`spacegen.navmap`); lengths in metres."""
+
+    cell: float = 0.05
+    voxel: float = 0.05
+    max_range: float = 6.0
+    agent_radius: float = 0.25
+    obstacle_low: float = 0.10
+    obstacle_high: float = 1.80
+    path_radius: float = 0.20
+    # Consecutive camera positions are joined (the ground between was walked) only when
+    # closer than path_join_factor × their median spacing (at least 0.3 m, at most
+    # path_join_max m); a larger step is a jump (lost tracking, cut in the video).
+    path_join_factor: float = 8.0
+    path_join_max: float = 1.0
+    ray_rows: int = 56
+    ray_cols: int = 100
+    min_confidence: float = 0.3
+    min_hits: int = 2
+    occupied_ratio: float = 0.5
+    min_obstacle_voxels: int = 2
+    floor_close_radius: float = 0.15
+    max_hole_m2: float = 0.5
+    snap_limit: float = 0.5
+    clearance_weight: float = 2.0
+    clearance_preferred: float = 0.5
+
+
+@dataclass(frozen=True)
+class PoiConfig:
+    """Points of interest, rooms and search (`spacegen.pois`); lengths in metres."""
+
+    max_frames: int = 400  # frames used for objects (evenly spaced over the capture)
+    pixel_stride: int = 2  # every n-th labelled pixel is lifted
+    min_confidence: float = 0.3
+    max_range: float = 6.0  # depth beyond this is not trusted for objects
+    label_margin: int = 2  # pixels around a label boundary are skipped
+    voxel: float = 0.08  # clustering grid
+    min_voxel_frames: int = 2  # a voxel must be seen in this many frames
+    join_gap: int = 1  # voxels bridged when joining a cluster (1 = touching incl. diagonals+1)
+    # An object must be seen in at least this many of the used frames. 8 of 400: with 3, one in
+    # three objects was a mistake on the hostel capture (a bed corner called a mirror).
+    min_frames: int = 8
+    min_camera_spread: float = 0.3  # ... from positions at least this far apart (m)
+    min_voxels: int = 6  # smallest cluster (voxels)
+    stand_min: float = 0.5  # standing point distance range from the object's box (m)
+    stand_max: float = 2.5
+    stand_preferred: float = 1.2
+    room_peak_min: float = 0.45  # a room's roomiest point is at least this far from walls (m)
+    room_peak_height: float = 0.25  # saddle depth that separates two rooms (m)
+    room_min_area: float = 2.0  # m²
+    room_reach: float = 0.8  # floor beyond the walkable area that still belongs to a room
+    room_close: float = 0.6  # notches narrower than this (unseen floor under a bed) are filled
+    route_ceiling: float = 120.0  # routes longer than this (m) are reported as not found
+
+
+@dataclass(frozen=True)
 class PipelineConfig:
     ingest: IngestConfig = field(default_factory=IngestConfig)
     sfm: SfmConfig = field(default_factory=SfmConfig)
@@ -363,6 +481,8 @@ class PipelineConfig:
     fill: FillConfig = field(default_factory=FillConfig)
     tour: TourConfig = field(default_factory=TourConfig)
     demo: DemoConfig = field(default_factory=DemoConfig)
+    navmap: NavmapConfig = field(default_factory=NavmapConfig)
+    pois: PoiConfig = field(default_factory=PoiConfig)
 
     @classmethod
     def from_toml(cls, path: str | Path | None) -> PipelineConfig:
@@ -386,6 +506,8 @@ class PipelineConfig:
         """Copy with some keys of some sections overridden, e.g. ``splat={"steps": 7000}``."""
         merged = self.to_dict()
         for name, values in sections.items():
+            if name not in merged:
+                raise ValueError(f"Unknown configuration section: {name!r}")
             merged[name].update(values)
         return PipelineConfig.from_dict(merged)
 

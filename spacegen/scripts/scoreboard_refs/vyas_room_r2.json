@@ -1,0 +1,72 @@
+{
+ "run": "vyas_room_r2",
+ "source": "vyas_room_r2 arm n_fus_mvsa_carve, planes [1, 3] of /home/utkarsh/namma-space-iitb-vyas/outputs/spacegen/vyas_room_r2/exp/n_fus_mvsa_carve/splat/scene.reflectors.json",
+ "note": "n\u00b7x + d = 0 with n towards the cameras; world frame of the run's SfM. kinds: mirror | window | doorway; labels: checked (a person looked) | unchecked.",
+ "tau": 0.08353726488972844,
+ "planes": [
+  [
+   0.8628556132316589,
+   -0.1978560984134674,
+   0.4651162624359131,
+   3.0792839527130127
+  ],
+  [
+   -0.8469159603118896,
+   0.2048419713973999,
+   -0.49068641662597656,
+   2.931516170501709
+  ]
+ ],
+ "axes": [
+  [
+   [
+    -0.5020508766174316,
+    -0.22894251346588135,
+    0.8339845538139343
+   ],
+   [
+    -0.05852404981851578,
+    -0.9531202912330627,
+    -0.2968781590461731
+   ]
+  ],
+  [
+   [
+    0.528496265411377,
+    0.222713902592659,
+    -0.8192009329795837
+   ],
+   [
+    -0.05852404981851578,
+    -0.9531202912330627,
+    -0.2968781590461731
+   ]
+  ]
+ ],
+ "bounds": [
+  [
+   0.03601190447807312,
+   0.8646785616874695,
+   -1.1606403589248657,
+   0.464507132768631
+  ],
+  [
+   -1.2283008098602295,
+   -0.24953988194465637,
+   -0.923561692237854,
+   0.8422667384147644
+  ]
+ ],
+ "kinds": [
+  "mirror",
+  "mirror"
+ ],
+ "labels": [
+  "checked",
+  "checked"
+ ],
+ "notes": [
+  "plane 1 of n_fus_mvsa_carve (detected kind mirror); stored as mirror",
+  "plane 3 of n_fus_mvsa_carve (detected kind mirror); stored as mirror"
+ ]
+}
