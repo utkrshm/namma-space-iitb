@@ -389,15 +389,11 @@ the original output remains available for quality comparison.
 
 `src/rendering` supplies the shared differentiable RGB/alpha/camera-Z renderer.
 The root scripts `train_gaussian_splat.py`, `render_gaussian_splat.py` and
-`view_gaussian_splat.py` train, render posed views and launch a Python/Viser viewer.
-The viewer derives movement speed, orbit targets and distance bounds from scene
-scale. A per-client JavaScript keyboard bridge for pinned Viser 1.1.1 integrates
-held-key time separately from render-frame deltas, preventing large idle/low-FPS
-jumps, with speed/reset controls. Geometry stays in its original coordinate frame.
-All execution targets the development server. Real CUDA tests, actual-capture runs,
-preview review and real Chrome keyboard navigation are verified as recorded in
-[STATE.md](<Reconstruction (R1)/STATE.md>); held-out reconstruction artifacts remain. The exact schema, commands,
-configuration and verification procedure are in [SPLATTING.md](<Reconstruction (R1)/SPLATTING.md>).
+`view_gaussian_splat.py` train, render posed views and launch a local Tk viewer.
+The viewer uses CUDA gsplat, reads pipeline and SpaceGen camera lists, and keeps
+geometry in its original scene units. The historical training and browser-viewer
+evidence is recorded in [STATE.md](<Reconstruction (R1)/STATE.md>); see the note in
+[SPLATTING.md](<Reconstruction (R1)/SPLATTING.md>) for the current viewer command.
 
 A second trainer, `src/splatting/sfm_training.py` (`train_sfm_splat.py`), consumes the
 `src/sfm` hand-off: undistorted PINHOLE images, COLMAP poses and sparse points. It seeds

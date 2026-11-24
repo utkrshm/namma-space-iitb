@@ -16,6 +16,17 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 24-11-26 14:31:13 IST — Local Gaussian splat viewer
+
+- **Status:** Adopted and implemented.
+- **Decision:** Replace the browser-based Viser viewer with a local Tk window using the
+  shared CUDA gsplat renderer. Accept pipeline and SpaceGen camera lists.
+- **Rationale and trade-offs:** A desktop window avoids browser graphics requirements;
+  it requires Tk and a compatible CUDA renderer on the local machine.
+- **Affected components:** Splat viewer, dependencies, and viewer documentation.
+- **Validation:** The M Block v4 PLY and cameras rendered on the GPU in the project
+  environment, and the local window launched.
+
 ## 14-11-26 01:46:21 IST — Separate Round 2 planning from Round 1 reconstruction
 
 - **Status:** Adopted.
