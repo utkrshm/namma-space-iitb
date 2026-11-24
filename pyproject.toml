@@ -39,7 +39,7 @@ splatting = [
 ]
 splatting-viewer = [
     "namma-space-iitb[splatting]",
-    "viser==1.1.1",
+    "pillow>=10",
 ]
 splatting-server = [
     "namma-space-iitb[splatting-viewer]",
@@ -98,7 +98,12 @@ url = "https://download.pytorch.org/whl/cu121"
 explicit = true
 
 [tool.uv]
-conflicts = [[{ extra = "splatting-server" }, { extra = "revisits" }]]
+conflicts = [
+    [{ extra = "splatting-server" }, { extra = "revisits" }],
+    [{ extra = "splatting-server" }, { extra = "floor" }],
+    [{ extra = "splatting-server" }, { extra = "reconstruction" }],
+    [{ extra = "splatting-server" }, { extra = "sfm" }],
+]
 
 [dependency-groups]
 dev = [

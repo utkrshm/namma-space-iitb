@@ -1,5 +1,11 @@
 # Gaussian splatting from refined VGGT geometry
 
+**Current viewer:** The historical browser-viewer commands below have been replaced
+by `uv run --extra splatting-viewer view_gaussian_splat.py PATH/scene.ply`. The local
+Tk window uses CUDA, reads an adjacent `cameras.json` or `--cameras PATH`, and opens
+at 1000 × 750 by default. Use WASD/QE to move, drag to look, +/- to adjust speed,
+and Escape to quit. Historical `--host`, `--port` and `--fps` flags no longer apply.
+
 **Historical follow-up record:** The export adapters, navigation correction and
 checkpoint-continuation code described below are not included in the committed
 repository. Only their documentation, capture/training configs and dependency

@@ -2,7 +2,14 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `14-11-26 02:01:31 IST`
+**Last updated:** `24-11-26 14:31:13 IST`
+
+## Local Gaussian viewer
+
+The splat viewer opens a local Tk window using CUDA gsplat and supports adjacent
+SpaceGen camera files. A real M Block v4 splat rendered and the window launched on
+the development machine. That machine's project environment needed a locally compiled
+gsplat extension; a compatible CUDA toolkit or prebuilt extension is still required.
 
 ## Current Focus
 
