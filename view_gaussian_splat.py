@@ -1,4 +1,4 @@
-"""Interactive viewing: uv run --extra splatting-viewer view_gaussian_splat.py --help."""
+"""Open a local window: uv run --extra splatting-viewer view_gaussian_splat.py --help."""
 
 from src.splatting.viewer import main
 

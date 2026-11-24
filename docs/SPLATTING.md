@@ -245,15 +245,13 @@ uv sync --extra splatting-viewer
 ```
 
 The `splatting` extra installs PyTorch, gsplat, SciPy and plyfile. The
-`splatting-viewer` extra also installs Viser. Training and rendering do not require
-Viser. gsplat is pinned to **1.5.3** because the budgeted refinement strategy uses
+`splatting-viewer` extra also installs Pillow for the local Tk window. Python's Tk
+bindings and a graphical desktop must be available on the machine running it.
+gsplat is pinned to **1.5.3** because the budgeted refinement strategy uses
 version-specific strategy hooks and operations. Its opacity-reset scheduling is
 implemented explicitly to avoid that version's bitwise-comparison reset bug.
 
-`pyproject.toml` declares these dependencies. `uv.lock` has deliberately not been
-regenerated on the authoring machine; resolve/update it on the development server
-with the command above before using locked workflows. Actual installation has not
-been verified.
+`pyproject.toml` and `uv.lock` declare these dependencies.
 
 ## Input contract
 
@@ -509,32 +507,25 @@ depth, leaving zero-alpha interpretation to its caller.
 
 ## Viewing interactively
 
-Run the Python viewer **on the development server**:
+Run the viewer on the CUDA machine with a graphical desktop:
 
 ```bash
 uv run --extra splatting-viewer view_gaussian_splat.py \
-  outputs/CAPTURE/splatting/scene.ply \
-  --cameras outputs/CAPTURE/refined/scene.json \
-  --device cuda:0 --port 8080
+  outputs/CAPTURE/splatting/scene.ply --device cuda:0
 ```
 
-The Python process renders full spherical-harmonic RGB on the server; Viser sends
-images to the browser and supplies orbit/pan/zoom controls and capture presets.
-The viewer coalesces camera updates and serializes GPU rendering across clients.
-`--max-image-side` and `--fps` bound requested resolution and update rate.
-The actual frame rate depends on server load, scene size and network latency.
+The Tk window renders the full spherical-harmonic model with gsplat. Use W/S to
+move forward/back, A/D to strafe, Q/E to move up/down, and left-drag to look.
+`+`/`-` adjust movement speed and Escape closes the window. `--max-image-side`
+controls render resolution; `--frame` chooses a zero-based capture camera index.
+Distances are in the scene's units and movement is camera-relative.
 
-The default listener is `127.0.0.1:8080`. Use your normal SSH port forwarding to
-open it from your browser. `--host` can select an interface on the development
-server. No external training service is involved. An exported PLY sidecar or
-checkpoint supplies an initial camera when `--cameras` is omitted. A standalone
-external Gaussian PLY needs explicit cameras.
-
-Capture presets set pose and vertical field of view. The interactive viewport
-uses a centred, square-pixel pinhole camera fitted to its browser aspect ratio;
-it does not reproduce off-centre principal points or differing `fx`/`fy` exactly.
-Use offline rendering for exact input intrinsics. This is an orbit viewer, not
-a collision-aware navigation application.
+The viewer automatically loads `cameras.json` beside the PLY when present, including
+SpaceGen camera lists. Pass `--cameras path/to/cameras.json` to choose another camera
+list or refined-scene manifest; otherwise a PLY sidecar or checkpoint may provide an
+initial camera. Camera transforms are OpenCV world-to-camera. The capture view is fit
+inside a landscape viewport by scaling and shifting its intrinsics, revealing more of
+the scene around portrait captures. The window is not collision-aware.
 
 ## Python API
 
@@ -591,4 +582,3 @@ performance measurement or visual inspection has yet been performed.
 - [gsplat rasterization API](https://docs.gsplat.studio/main/apis/rasterization.html)
 - [gsplat densification strategies](https://docs.gsplat.studio/main/apis/strategy.html)
 - [Pinned gsplat 1.5.3 source](https://github.com/nerfstudio-project/gsplat/tree/v1.5.3)
-- [Viser examples](https://viser.studio/main/examples/)

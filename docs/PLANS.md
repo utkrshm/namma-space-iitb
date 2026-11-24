@@ -14,6 +14,18 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 24-11-26 14:31:13 IST — Local Gaussian splat viewer
+
+- **Status:** adopted; implemented and verified on the local M Block splat.
+- **Decision:** Replace the Viser browser viewer with a Tk desktop window rendering
+  the existing Gaussian model through the shared CUDA gsplat renderer. Accept the
+  existing camera contract and SpaceGen camera lists, including adjacent camera files.
+- **Rationale and trade-offs:** Local desktop controls avoid browser WebGPU and a
+  server while preserving full spherical-harmonic rendering; CUDA and Tk are needed.
+- **Affected components:** splat viewer, optional dependencies and viewer documentation.
+- **Validation:** render a real SpaceGen PLY and camera to an image, exercise the local
+  window when a graphical display is available, and run the relevant checks.
+
 ## 23-11-26 18:38:51 IST — WP3: raw MVSAnywhere with stereo-first gap filling
 
 - **Status:** adopted; implementation and validation in progress on `r2/surface`.

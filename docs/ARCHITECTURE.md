@@ -349,8 +349,10 @@ optimizer/refinement/RNG state; standard Gaussian PLY retains all SH coefficient
 
 `src/rendering` supplies the shared differentiable RGB/alpha/camera-Z renderer.
 The root scripts `train_gaussian_splat.py`, `render_gaussian_splat.py` and
-`view_gaussian_splat.py` train, render posed views and launch a Python/Viser viewer.
-All execution targets the development server. No reconstruction or visual-quality
+`view_gaussian_splat.py` train, render posed views and launch a local Tk viewer.
+The viewer uses the CUDA renderer and accepts either pipeline or SpaceGen camera
+lists, with OpenCV world-to-camera transforms and distances in the scene's units.
+Training and rendering target a CUDA-capable machine. No reconstruction or visual-quality
 verification has been performed for this stage yet. The exact schema, commands,
 configuration and verification procedure are in [SPLATTING.md](SPLATTING.md).
 

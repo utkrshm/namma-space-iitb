@@ -2,7 +2,16 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `23-11-26 22:40:38 IST`
+**Last updated:** `24-11-26 14:31:13 IST`
+
+## Local Gaussian viewer (24-11-26)
+
+The Gaussian viewer now opens a Tk desktop window using the shared CUDA gsplat
+renderer. It reads SpaceGen `cameras.json` directly and retains full SH rendering.
+The 1.5M-Gaussian M Block v4 baseline and its first capture camera rendered on the
+local GPU and the desktop window launched. This machine's project `.venv` needed
+its locally compiled gsplat extension installed; a compatible CUDA toolkit or
+prebuilt extension is still required on other machines.
 
 ## Experimental DA3 comparison (18-11-26 01:48 IST)
 
@@ -28,7 +37,7 @@ comparison was not rerun.
 The root project now installs the shared Torch/Torchvision, SciPy, LightGlue,
 Kornia, Hugging Face Hub, Transformers and setuptools stack as core dependencies.
 Feature-only extras remain for gsplat/PLY support, reconstruction utilities,
-Open3D, Viser and pycolmap. `spacegen` uses the same shared library ranges and
+Open3D, Pillow and pycolmap. `spacegen` uses the same shared library ranges and
 retains its optional diffusion-fill extra. Both lockfiles resolve with all
 remaining extras and the dev group. The lock targets Linux CUDA 12.6 wheels;
 the machine's NVIDIA driver must be checked before running CUDA workloads.
@@ -252,7 +261,7 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 | Coorg high-resolution section alignment | Verified on real Coorg outputs: connected global graph, all seven primary handoffs pass, improved consistency and visual structure; residual distortion remains |
 | Loop closure (`src/loop_closure/`) | Implemented and run on real Coorg outputs; B gives a measurable gain (sequential −35%, held-out loops −10%); dining-wing drift and wall layering remain (no verifiable dining loop in this capture) |
 | Gaussian splatting (`src/splatting`) | Implemented (awaiting verification on development server) |
-| Shared rendering and Python/Viser viewer | Implemented (awaiting verification on development server) |
+| Shared rendering and local Tk viewer | Implemented; real M Block GPU render and window launch verified |
 | Dense full-resolution SfM (`src/sfm/`) | Verified on Coorg: 927/927 frames, 1.31 px, loops checked by rotation and epipolar fit |
 | SfM-input splatting, block merge, web export, fly-through, tour video (`src/splatting/sfm_*`, `merge_blocks`, `web_export`, `flythrough`, `tour`) | Verified on Coorg: held-out 23.9/27.0 dB, SSIM 0.91; visually inspected |
 | Surface reconstruction, scene understanding and navigation | Planned |

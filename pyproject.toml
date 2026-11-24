@@ -43,7 +43,7 @@ splatting = [
 ]
 splatting-viewer = [
     "namma-space-iitb[splatting]",
-    "viser>=1.0,<2",
+    "pillow>=10",
 ]
 splatting-server = [
     "namma-space-iitb[splatting-viewer]",
