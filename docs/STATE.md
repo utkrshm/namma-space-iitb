@@ -2,7 +2,16 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `23-11-26 21:10:00 IST`
+**Last updated:** `25-11-26 14:28:30 IST`
+
+## Adopted WP3b reflective-surface handoff
+
+WP4 is frozen on SILICA as the selected reflective segmentation and depth model.
+WP3b is intended to use SILICA depth aligned to WP2 as the reflective-surface
+depth regularizer, and to replace SILICA-masked RGB with 2.5 cm grainy gray cells.
+The existing WP2 prior remains the source outside the mask. **This handoff is not
+yet implemented or validated in this worktree.** See
+[ARCHITECTURE-R2.md](ARCHITECTURE-R2.md) and [PLANS.md](PLANS.md).
 
 ## Current Focus
 

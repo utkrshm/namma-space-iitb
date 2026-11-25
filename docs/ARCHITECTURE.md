@@ -2,7 +2,8 @@
 
 The diagram outlines the components of the proposed capture-to-navigation pipeline. Their responsibilities are explained below; project scope and required outcomes are defined in [GOALS.md](GOALS.md).
 
-For the adopted WP3 depth boundary and its current scope, see
+For the adopted WP3 depth boundary and the planned SILICA-to-WP3b reflective
+handoff, see
 [ARCHITECTURE-R2.md](ARCHITECTURE-R2.md). Other work packages retain their own
 existing contracts until integrated.
 

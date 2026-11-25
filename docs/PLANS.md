@@ -14,6 +14,14 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 25-11-26 14:28:30 IST — WP3b adopts SILICA reflective handoff
+
+- **Status:** Adopted design; implementation and independent validation pending.
+- **Decision:** For pixels selected by SILICA's reflective mask, use its WP2-aligned physical surface depth as the splat depth regularizer and replace the RGB target with 2.5 cm gray grain (`#D3D3D3`, `#A9A9A9`). Use the existing raw-MVSA/DA2 fallback outside that mask. Record source, invalid pixels, scale, image transforms and alignment quality.
+- **Rationale and trade-offs:** Prevent training from treating reflections as ordinary scene geometry while retaining a defined physical surface. SILICA was trained for glass and has not demonstrated reliable mirror coverage; gray changes the rendered appearance. Depth selection must survive plane-prior overrides and ghost seeds must be handled separately.
+- **Affected components:** Future WP3b prior and image-target integration; [ARCHITECTURE-R2.md](ARCHITECTURE-R2.md). This documentation decision does not modify frozen implementation.
+- **Completion criteria:** Actual trainer consumes and validates the selected regularizer, preserves source frames/poses, accounts for uncertain masks and unavailable depth, and is evaluated on independent captures and geometry.
+
 ## 23-11-26 18:38:51 IST — WP3: raw MVSAnywhere with stereo-first gap filling
 
 - **Status:** adopted; implementation and validation in progress on `r2/surface`.

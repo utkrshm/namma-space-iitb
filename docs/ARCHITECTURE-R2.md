@@ -1,6 +1,7 @@
 # Round 2 architecture: WP3 depth contract
 
-This document records the frozen preprocessing and WP3 depth decisions. The wider
+This document records the frozen preprocessing and WP3 depth decisions plus the
+25-11-26 adopted WP4-to-WP3b handoff. The wider
 capture-to-navigation design remains in [ARCHITECTURE.md](ARCHITECTURE.md). This
 contract applies to **splat training on `r2/surface`**; other work packages keep
 their existing depth interfaces until they are integrated separately.
@@ -15,7 +16,31 @@ capture → frozen preprocessing / SfM → relative DA2 + MVSAnywhere
 Preprocessing is frozen for this work. Frame stems, source-frame records and image
 transform metadata must be retained. MVSAnywhere is the selected stereo backend;
 its separate model environment, source and weights are external dependencies.
-Mirrors and reflective surfaces require another evaluation pass.
+The SILICA-based reflective-surface handoff below is adopted but not yet
+integrated into this branch's production trainer.
+
+## Adopted reflective-surface handoff to WP3b — implementation pending
+
+Use SILICA's predicted glass/reflective mask and relative disparity; align its
+disparity to available WP2 depth in predicted non-reflective pixels, not to test
+references. On valid predicted reflective pixels, use the aligned **physical
+surface camera-Z** as the depth-regularization target. Outside that mask, retain
+the WP2 raw-MVSA and DA2-guided invalid-pixel fallback contract below. Record
+failed fits, invalid pixels, source and transforms explicitly; the relative
+output alone is not metric depth.
+
+For RGB supervision, replace SILICA-masked reflective regions with consistent
+grainy gray cells **2.5 cm (0.025 m)** wide, colors `#D3D3D3` and `#A9A9A9`.
+Convert cell size using the documented scene scale; retain original images,
+frame IDs, poses, timestamps and image-grid transforms. A model mask may miss
+mirrors or include foreground objects, so visibility and mask correctness require
+validation. This trades reflective appearance for a physical surface target.
+
+Ensure WP3b consumes the selected target even where any plane prior would
+otherwise overwrite it. Avoid introducing reflected SfM seeds or newly learned
+ghost geometry. The WP4 3DRef splat trials were experimental and did not prove
+that the gray target was faithfully reconstructed; full integration and
+independent capture validation remain open.
 
 ## WP3 depth input and output
 
@@ -35,8 +60,9 @@ conventions. MVSA and mono arrays must be two-dimensional and have identical sha
 the loader does not silently resample them. A shape mismatch is an error.
 
 The result is `SplatDepth`: `depth`, `confidence`, `stereo_mask`, `fallback_mask`,
-and the Boolean `fallback_activated`. Every finite positive MVSA value is copied
-unchanged. Only invalid MVSA pixels can be filled by the stereo-first DA2-guided
+and the Boolean `fallback_activated`. Within this existing WP2/WP3 loader,
+every finite positive MVSA value is copied unchanged. Only invalid MVSA pixels
+can be filled by the stereo-first DA2-guided
 fallback; unresolved pixels have depth and confidence zero. If MVSA is absent,
 the fallback may use a valid fitted mono guide without stereo support. If neither
 source supplies a grid, the function returns `None`.

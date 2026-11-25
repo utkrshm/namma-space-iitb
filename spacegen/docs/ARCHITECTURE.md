@@ -63,6 +63,12 @@ These are also in `spacegen/contracts.py`.
 
 ## Stage contracts
 
+**Adopted WP4-to-WP3b design, not yet implemented:** SILICA predicts the
+reflective mask and relative depth; align it to non-reflective WP2 depth, use the
+aligned physical surface depth as the masked training regularizer, and replace
+masked RGB with 2.5 cm gray grain. The existing runtime still follows the WP3
+contract below. See [Round 2 architecture](../../docs/ARCHITECTURE-R2.md).
+
 **WP3 update:** the older splat-prior description in the table below is historical.
 Splat training now selects raw MVSAnywhere and fills invalid pixels with the
 stereo-first relative-mono fallback; see the authoritative
