@@ -19,6 +19,7 @@ from spacegen.mesh import (
     depth_agreement,
     extract_surface,
     floor_check,
+    floor_layers,
     fuse_tsdf,
     mesh_evidence,
     mesh_navgrid,
@@ -296,3 +297,17 @@ def test_local_floor_follows_a_raised_room():
     assert local["floor_height"][20, 60] == pytest.approx(0.12, abs=0.005)
     assert local["floor_height"][20, 20] == pytest.approx(0.0, abs=0.005)
     assert frame["obstacle"][5:35, 45:75].all()  # against z = 0 the raised floor blocks
+
+
+def test_floor_layers_finds_a_doubled_floor():
+    rng = np.random.default_rng(4)
+    xy = rng.uniform(0, 2, (8000, 2))
+    single = np.c_[xy[:4000], rng.normal(0, 0.003, 4000)]  # x < 2, one layer
+    double = np.c_[xy[4000:] + np.array([2.0, 0.0]), np.where(np.arange(4000) % 2, 0.0, 0.04)]
+    vertices = np.concatenate((single, double))
+    normals = np.tile([0.0, 0.0, 1.0], (len(vertices), 1))
+
+    result = floor_layers(vertices, normals, square=1.0)
+
+    assert result["squares"] == 8 and result["two_layer_share"] == pytest.approx(0.5)
+    assert result["separation_median_m"] == pytest.approx(0.04, abs=0.002)

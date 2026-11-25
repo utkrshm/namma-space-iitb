@@ -117,6 +117,44 @@ def ceiling_check(
     }
 
 
+def floor_layers(
+    vertices: np.ndarray,
+    normals: np.ndarray,
+    square: float = 0.5,
+    min_up: float = 0.9,
+    band: tuple[float, float] = (-0.1, 0.25),
+    min_vertices: int = 150,
+) -> dict:
+    """Doubled floors: up-facing vertices in the floor ``band`` are cut into ``square``
+    squares and `split_layers` decides one or two layers per square (low objects on the
+    floor, such as rugs, count as a layer too)."""
+    up = (normals[:, 2] >= min_up) & (vertices[:, 2] >= band[0]) & (vertices[:, 2] <= band[1])
+    points = vertices[up]
+    if len(points) == 0:
+        return {"squares": 0}
+    keys = np.floor(points[:, :2] / square).astype(np.int64)
+    _, group = np.unique(keys, axis=0, return_inverse=True)
+    group = group.ravel()
+    order = np.argsort(group, kind="stable")
+    bounds = np.flatnonzero(np.r_[True, np.diff(group[order]) != 0, True])
+    squares, separations = 0, []
+    for a, b in itertools.pairwise(bounds):
+        if b - a < min_vertices:
+            continue
+        squares += 1
+        split = split_layers(points[order[a:b], 2])
+        if split is not None:
+            separations.append(split[2] - split[1])
+    return {
+        "squares": squares,
+        "square_m": square,
+        "two_layer_share": len(separations) / squares if squares else None,
+        "separation_median_m": _median(separations),
+        "separation_p25_m": float(np.percentile(separations, 25)) if separations else None,
+        "separation_p75_m": float(np.percentile(separations, 75)) if separations else None,
+    }
+
+
 def dominant_directions(
     normals_xy: np.ndarray, weights: np.ndarray | None = None
 ) -> tuple[float, float]:

@@ -46,6 +46,7 @@ from spacegen.mesh import (
     depth_agreement,
     extract_surface,
     floor_check,
+    floor_layers,
     fuse_tsdf,
     keep_components,
     mesh_navgrid,
@@ -245,6 +246,7 @@ def main() -> None:
     began = time.perf_counter()
     checks = {"held_out_depth": held_out_depth(vertices, faces, transform, held_out, args.device)}
     checks["floor"] = floor_check(vertices, normals, faces)
+    checks["floor_layers"] = floor_layers(vertices, normals)
     checks["ceiling"] = ceiling_check(vertices, normals, faces)
     ceiling = checks["ceiling"].get("height_m") or 2.5
     band = (1.9, max(ceiling - 0.2, 2.2))
