@@ -235,6 +235,7 @@ def test_wall_layers_measures_a_doubled_wall():
     assert len(doubled) == 1 and len(single) == 1
     assert doubled[0]["separation_median_m"] == pytest.approx(0.08, abs=0.005)
     assert result["facing_same"] == result["strips_two_layers"] and result["facing_opposite"] == 0
+    assert result["single_layer_tilt_median_deg"] < 1.0  # the walls are vertical
 
 
 # ------------------------------------------------------------------------------ simplify

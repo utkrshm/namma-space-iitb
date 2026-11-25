@@ -211,7 +211,8 @@ def wall_layers(
     each strip `split_layers` decides one or two layers; for two, a plane is fitted to
     each and the layer distance is measured along their mean normal. ``facing`` tells
     whether both layers face the same way (a doubled copy of the surface) or opposite
-    ways (the two sides of a thin slab).
+    ways (the two sides of a thin slab). Single-layer strips report the plane's RMS
+    residual and its tilt from vertical (``tilt_deg``).
     """
     lo, hi = z_band
     vertical = (np.abs(normals[:, 2]) <= max_tilt) & (vertices[:, 2] >= lo) & (vertices[:, 2] <= hi)
@@ -265,6 +266,11 @@ def wall_layers(
         "separation_p75_m": float(np.percentile(separation, 75)) if len(separation) else None,
         "facing_same": int(sum(s["facing"] == "same" for s in doubled)),
         "facing_opposite": int(sum(s["facing"] == "opposite" for s in doubled)),
+        "single_layer_tilt_median_deg": float(
+            np.median([s["tilt_deg"] for s in strips if s["layers"] == 1])
+        )
+        if any(s["layers"] == 1 for s in strips)
+        else None,
         "single_layer_rms_median_m": float(
             np.median([s["rms_m"] for s in strips if s["layers"] == 1])
         )
@@ -286,8 +292,15 @@ def _measure_wall(p, pn, n, t, strip, min_strip_vertices, theta) -> dict:
         sp, sn, so = p[inside], pn[inside], offset[inside]
         split = split_layers(so)
         if split is None:
-            _, _, rms = fit_plane(sp)
-            strips.append({"layers": 1, "rms_m": rms, "offset_m": float(np.median(so))})
+            normal, _, rms = fit_plane(sp)
+            strips.append(
+                {
+                    "layers": 1,
+                    "rms_m": rms,
+                    "offset_m": float(np.median(so)),
+                    "tilt_deg": float(np.degrees(np.arcsin(min(abs(normal[2]), 1.0)))),
+                }
+            )
             continue
         threshold = split[0]
         near, far = so <= threshold, so > threshold
