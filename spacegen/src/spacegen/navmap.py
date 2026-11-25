@@ -455,14 +455,66 @@ def build_navgrid(
     origin_xy = (low[0] + x0 * cell, low[1] + y0 * cell)
     shape = floor_seen.shape
 
-    # The filmed path is ground truth: free, whatever the evidence says.
-    joined = path_joins(path_all[:, :2], cfg)
-    ribbon = _camera_ribbon(path_all[:, :2], cell / 2, joined)
-    path_cells = _disk_mask(shape, ribbon, origin_xy, cell, cfg.path_radius)
-    protected = path_cells.copy()
+    doorways = np.zeros(shape, bool)
     for plane in openings:
         if plane["kind"] == "doorway":
-            protected |= _doorway_cells(plane, frame, mpu, shape, origin_xy, cell)
+            doorways |= _doorway_cells(plane, frame, mpu, shape, origin_xy, cell)
+    grid = grid_from_layers(
+        floor_seen,
+        obstacle,
+        touched,
+        origin_xy,
+        cell,
+        path_all[:, :2],
+        rot,
+        org,
+        mpu,
+        cfg,
+        doorways,
+    )
+    grid.stats = {
+        "frames_used": used,
+        "frames_given": len(indices),
+        **grid.stats,
+        "openings_used": [o["kind"] for o in openings],
+        "runtime_s": round(time.perf_counter() - started, 1),
+    }
+    return grid
+
+
+def grid_from_layers(
+    floor_seen: np.ndarray,
+    obstacle: np.ndarray,
+    touched: np.ndarray,
+    origin_xy,
+    cell: float,
+    path_xy: np.ndarray,
+    rotation: np.ndarray,
+    origin: np.ndarray,
+    mpu: float,
+    config: NavConfig | None = None,
+    protected: np.ndarray | None = None,
+) -> NavGrid:
+    """The walkable grid from evidence layers on one 2D grid (the second half of
+    `build_navgrid`, shared with `spacegen.mesh.navsurface`).
+
+    ``floor_seen``, ``obstacle`` and ``touched`` (some ray or surface reached the cell's
+    column) are bool ``[iy, ix]`` arrays; ``path_xy`` is the camera path in floor metres,
+    capture order; ``protected`` marks extra cells that stay free (doorways). Applies:
+    the camera path stays free, small enclosed floor holes without obstacles close, obstacles
+    grow by the agent radius, and only components the path touches are walkable.
+    """
+    cfg = config or NavConfig()
+    floor_seen = np.asarray(floor_seen, bool).copy()
+    obstacle = np.asarray(obstacle, bool).copy()
+    touched = np.asarray(touched, bool)
+    shape = floor_seen.shape
+
+    # The filmed path is ground truth: free, whatever the evidence says.
+    joined = path_joins(path_xy, cfg)
+    ribbon = _camera_ribbon(path_xy, cell / 2, joined)
+    path_cells = _disk_mask(shape, ribbon, origin_xy, cell, cfg.path_radius)
+    protected = path_cells | (False if protected is None else np.asarray(protected, bool))
     obstacle &= ~protected
 
     # Close small enclosed holes of the floor evidence (no obstacle, away from the border).
@@ -526,8 +578,6 @@ def build_navgrid(
 
     path_free = float(kept[path_cells].mean()) if path_cells.any() else 1.0
     stats = {
-        "frames_used": used,
-        "frames_given": len(indices),
         "walkable_area_m2": round(float(kept.sum() * cell * cell), 2),
         "other_walkable_area_m2": round(float(other.sum() * cell * cell), 2),
         "obstacle_area_m2": round(float(obstacle.sum() * cell * cell), 2),
@@ -536,17 +586,15 @@ def build_navgrid(
         "hole_cells_closed": closed,
         "components": len(components),
         "components_kept": len(on_path),
-        "openings_used": [o["kind"] for o in openings],
-        "runtime_s": round(time.perf_counter() - started, 1),
     }
     return NavGrid(
         layers,
         (float(origin_xy[0]), float(origin_xy[1])),
         cell,
-        rot,
-        org,
-        mpu,
-        path_all[:, :2],
+        np.asarray(rotation, float),
+        np.asarray(origin, float),
+        float(mpu),
+        np.asarray(path_xy, float),
         asdict(cfg),
         stats,
         components,

@@ -9,8 +9,17 @@ from .exposure import CaptureExposure
 from .fill import fill_gaps
 from .floor import FloorEstimate, estimate_floor
 from .ingest import ingest
+from .mesh import extract_surface, fuse_tsdf, mesh_navgrid, volume_box
 from .mvs import compute_mvs, gap_seeds
-from .navmap import NavGrid, Route, build_navgrid, build_run, load_depth, route
+from .navmap import (
+    NavGrid,
+    Route,
+    build_navgrid,
+    build_run,
+    grid_from_layers,
+    load_depth,
+    route,
+)
 from .pipeline import STAGES, run
 from .planar import planar_priors
 from .pois import build_pois
@@ -50,16 +59,20 @@ __all__ = [
     "estimate_floor",
     "estimate_frame",
     "estimate_scale",
+    "extract_surface",
     "fill_gaps",
     "find_reflectors",
     "find_transients",
+    "fuse_tsdf",
     "fused_prior",
     "gap_seeds",
+    "grid_from_layers",
     "ingest",
     "load_depth",
     "load_ply",
     "load_solution",
     "look_at",
+    "mesh_navgrid",
     "near_inverse_depth",
     "planar_priors",
     "render",
@@ -74,4 +87,5 @@ __all__ = [
     "solve_cameras",
     "support_map",
     "train_splat",
+    "volume_box",
 ]

@@ -14,6 +14,35 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 25-11-26 16:30:18 IST — Splat → mesh → walkable surface (`spacegen.mesh`)
+
+- **Status:** adopted on `vyas-round-2-test`.
+- **Decision:** move the TSDF meshing of `scripts/splat_mesh.py` into a package `spacegen.mesh`
+  (`volume`, `raster`, `checks`, `simplify`, `navsurface`) and make the script a thin entry point.
+  Changes to the method: (1) the voxel box is sized from the data — camera extent plus a margin
+  (2.5 m), cut to the 0.5–99.5 percentiles of opaque Gaussians plus 0.3 m — instead of a fixed
+  ±4 m; (2) fusion runs over voxel chunks with frustum culling, so the volume is not limited by GPU
+  memory; (3) marching cubes only runs on cubes whose eight corners were observed: before, the
+  boundary between observed (−truncation) and never-observed voxels (set to +1) made a ghost
+  surface one truncation behind every wall, and that closed shell is what made the old meshes
+  "watertight"; (4) only training cameras are fused, so held-out cameras can check the mesh;
+  (5) metres per unit come from the frame (`navmap.metres_per_unit`), the same as the nav grid.
+  New outputs: per-vertex colour, `mesh.glb` and a decimated `mesh_web.glb` (vertex clustering;
+  no QEM library is installed), a mesh-derived nav grid in the `navmap` format, and checks with
+  numbers (held-out depth agreement, floor and ceiling, wall layers by plane fits in strips,
+  IoU against the depth-based nav grid).
+- **Rationale and trade-offs:** routing must stay on real floor and away from real walls; a
+  mesh gives one surface the web viewer, the nav grid and collision can share, and its errors can
+  be measured. Vertex clustering is cruder than quadric decimation (it can merge two close wall
+  layers); the full mesh remains the reference. The mesh grid does not replace the depth-based
+  grid until the comparison says it is better.
+- **Affected components:** new `spacegen/src/spacegen/mesh/`, `scripts/splat_mesh.py`,
+  `tests/test_mesh.py`; outputs under `outputs/spacegen/r2/mesh/`.
+- **Implementation steps:** package + tests → m-block run → New Home base run → checks → GLB
+  → nav comparison → `outputs/spacegen/r2/mesh/REPORT.md`.
+- **Completion criteria:** New Home mesh not clipped by the box; checks reported with numbers;
+  tests pass; GLBs reload with normals in the nav frame.
+
 ## 13-11-26 23:59:00 IST — Round 2 pipeline: navigation, POIs and viewer bundle as stages, presets, stereo option
 
 - **Status:** adopted on `r2/stages` (from `feat/r2-glass-mirrors`).

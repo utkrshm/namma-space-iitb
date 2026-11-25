@@ -1,21 +1,28 @@
-"""Splat → triangle mesh by truncated signed distance fusion of the splat's own depth.
+"""Splat → triangle mesh → walkable surface, with geometric checks (`spacegen.mesh`).
 
-    uv run --no-sync python scripts/splat_mesh.py RUN [--out DIR] [--voxel 0.02] [--trunc 0.06]
-        [--box 4.0] [--long-side 480] [--device cuda:0]
+    python scripts/splat_mesh.py RUN [--splat DIR] [--frame scene_frame.json] [--out DIR]
+        [--nav REF_NAV_DIR] [--voxel 0.02] [--trunc 0.06] [--margin 2.5] [--long-side 480]
+        [--web-faces 200000] [--mesh EXISTING.ply] [--device cuda:0]
 
-The splat is rendered (`spacegen.splat.render_camera`) from every camera of
-``splat/cameras.json`` (training and held-out views). Each rendered depth map is fused into
-a voxel grid by a weighted running average of the signed distance (Curless & Levoy 1996;
-the same idea as TSDF fusion in KinectFusion and in 2DGS/GOF mesh extraction). The surface
-is the zero level set, extracted with marching cubes (scikit-image).
+1. Every camera of ``cameras.json`` is rendered (depth, RGB) at ``--long-side`` pixels.
+2. The voxel box is sized from the data (`spacegen.mesh.volume_box`); the training cameras'
+   depth is fused into a TSDF; marching cubes runs in observed cubes; components under
+   ``--min-faces`` are dropped; vertices take the mean colour of the views that see them.
+3. Checks: held-out cameras' mesh depth (z-buffer) against the splat's depth, floor and
+   ceiling, wall layers (plane fits in strips).
+4. ``mesh.glb`` and a vertex-clustered ``mesh_web.glb`` (about ``--web-faces`` faces).
+5. A nav grid from the mesh (``nav/``, the `spacegen.navmap` format) on the lattice of the
+   reference grid ``--nav`` (default ``RUN/nav``), its IoU against it and an overlay.
 
-Frames and units (`spacegen.scene_frame`): the grid is in the *aligned* frame of the run's
-``scene_frame.json``: metres, z up, floor at z = 0 (metres = aligned camera heights × 1.5).
-The mesh is written in that frame, so it can sit next to ``nav/`` and ``viewer/`` data.
+With ``--mesh`` an existing mesh is checked (steps 3 and 5) instead of building one.
 
-Outputs in ``DIR`` (default ``RUN/mesh``):
-- ``mesh.ply``: vertices (metres, aligned frame) with normals and per-vertex colour;
-- ``mesh.json``: voxel size, box, counts, watertightness, the scale used.
+Frame (all outputs): the nav grid's floor frame, x, y, z metres, z up, floor z = 0,
+``floor = (world - origin) @ rotation.T * metres_per_unit`` from the scene frame. The GLB
+files keep this z-up frame (glTF viewers assume y up: rotate −90° about x to show them).
+
+Outputs in ``--out`` (default ``RUN/mesh``): ``mesh.ply``, ``mesh.glb``, ``mesh_web.glb``,
+``mesh.json`` (box, timings, counts, checks, comparison), ``nav/``, ``nav_overlay.png``
+(walkable) and ``floor_overlay.png`` (floor seen).
 """
 
 from __future__ import annotations
@@ -25,143 +32,265 @@ import json
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
-from skimage import measure
+import trimesh
 
+from spacegen.mesh import (
+    FloorTransform,
+    ceiling_check,
+    compare_grids,
+    decimate_to,
+    depth_agreement,
+    extract_surface,
+    floor_check,
+    fuse_tsdf,
+    keep_components,
+    mesh_navgrid,
+    overlay_picture,
+    rasterize_depth,
+    render_views,
+    vertex_colours,
+    volume_box,
+    wall_layers,
+)
+from spacegen.navmap import load_navgrid, save_navgrid
 from spacegen.scene_frame import SceneFrame
-from spacegen.splat import load_cameras, load_ply, render_camera
-
-HALF_CAMERA_HEIGHT_M = 1.5  # the frame's camera-height prior; the metre scale is taken from it
+from spacegen.splat import load_cameras, load_ply
 
 
-def metres_per_world_unit(frame: SceneFrame) -> float:
-    """Metres per SfM (world) unit, from the frame's camera height."""
-    return HALF_CAMERA_HEIGHT_M / frame.camera_height
+def opaque_gaussians(model, transform: FloorTransform, min_opacity: float = 0.5) -> np.ndarray:
+    """Centres (floor metres) of Gaussians with opacity above ``min_opacity``."""
+    params = model.params
+    opaque = params["opacities"].sigmoid().reshape(-1) > min_opacity
+    return transform.to_floor(params["means"][opaque].detach().cpu().numpy())
 
 
-def grid_to_world(points_m: torch.Tensor, frame: SceneFrame) -> torch.Tensor:
-    """Aligned metres (z up, floor 0) → world (SfM) coordinates, for projection."""
-    rotation = torch.tensor(frame.rotation, dtype=points_m.dtype, device=points_m.device)
-    origin = torch.tensor(frame.origin, dtype=points_m.dtype, device=points_m.device)
-    scale = frame.camera_height / HALF_CAMERA_HEIGHT_M
-    return (points_m * scale) @ rotation + origin
+def held_out_depth(vertices, faces, transform, views, device) -> dict:
+    """`depth_agreement` pooled over the held-out views, plus per-view medians."""
+    world = torch.tensor(transform.to_world(vertices), dtype=torch.float32, device=device)
+    tri = torch.tensor(faces, dtype=torch.long, device=device)
+    mesh_all, splat_all, per_view = [], [], []
+    for view in views:
+        w2c = torch.tensor(view.camera.world_to_camera, dtype=torch.float32, device=device)
+        k = torch.tensor(view.camera.intrinsics, dtype=torch.float32, device=device)
+        local = world @ w2c[:3, :3].T + w2c[:3, 3]
+        h, w = view.depth.shape
+        mesh_depth = rasterize_depth(local, tri, k, w, h).cpu().numpy()
+        splat_depth = view.depth.cpu().numpy()
+        result = depth_agreement(mesh_depth, splat_depth)
+        per_view.append({"name": view.camera.name, **result})
+        mesh_all.append(mesh_depth.ravel())
+        splat_all.append(splat_depth.ravel())
+    pooled = depth_agreement(np.concatenate(mesh_all), np.concatenate(splat_all))
+    medians = [v["median_rel"] for v in per_view if v["median_rel"] is not None]
+    pooled["views"] = len(views)
+    pooled["view_median_rel_median"] = float(np.median(medians)) if medians else None
+    pooled["worst_views"] = sorted(
+        (v for v in per_view if v["median_rel"] is not None), key=lambda v: -v["median_rel"]
+    )[:5]
+    return pooled
 
 
-def grid_axes(box_m: float, z_range: tuple[float, float], voxel: float, centre_xy):
-    """Axis coordinates (metres) of the voxel grid centred on ``centre_xy``."""
-    x = np.arange(centre_xy[0] - box_m, centre_xy[0] + box_m, voxel) + voxel / 2
-    y = np.arange(centre_xy[1] - box_m, centre_xy[1] + box_m, voxel) + voxel / 2
-    z = np.arange(z_range[0], z_range[1], voxel) + voxel / 2
-    return x, y, z
-
-
-@torch.no_grad()
-def fuse(model, cameras, frame, axes, trunc, long_side, device, log=print):
-    """Truncated signed distance (metres) and weight volumes, shape [nx, ny, nz]."""
-    x, y, z = axes
-    grid = torch.stack(
-        torch.meshgrid(
-            torch.tensor(x, dtype=torch.float32, device=device),
-            torch.tensor(y, dtype=torch.float32, device=device),
-            torch.tensor(z, dtype=torch.float32, device=device),
-            indexing="ij",
-        ),
-        dim=-1,
-    ).reshape(-1, 3)
-    world = grid_to_world(grid, frame)
-    metres = metres_per_world_unit(frame)
-    tsdf = torch.zeros(len(grid), device=device)
-    weight = torch.zeros(len(grid), device=device)
-    began = time.perf_counter()
-    for index, camera in enumerate(cameras):
-        scale = long_side / max(camera.width, camera.height)
-        small = camera.resized(round(camera.width * scale), round(camera.height * scale))
-        _, depth, alpha, _ = render_camera(model, small, device=device)
-        depth = torch.where(alpha > 0.9, depth, torch.zeros_like(depth))
-        to_camera = torch.tensor(small.world_to_camera, dtype=torch.float32, device=device)
-        k = torch.tensor(small.intrinsics, dtype=torch.float32, device=device)
-        local = world @ to_camera[:3, :3].T + to_camera[:3, 3]
-        front = local[:, 2] > 0.05
-        u = torch.round(local[:, 0] / local[:, 2].clamp(min=1e-6) * k[0, 0] + k[0, 2]).long()
-        v = torch.round(local[:, 1] / local[:, 2].clamp(min=1e-6) * k[1, 1] + k[1, 2]).long()
-        inside = front & (u >= 0) & (u < small.width) & (v >= 0) & (v < small.height)
-        observed = depth[v.clamp(0, small.height - 1), u.clamp(0, small.width - 1)]
-        valid = inside & (observed > 0)
-        # Signed distance along the viewing ray, in metres; free space in front is positive.
-        sdf = (observed - local[:, 2]) * metres
-        update = valid & (sdf > -trunc)
-        sdf = sdf.clamp(-trunc, trunc)
-        tsdf = torch.where(update, (tsdf * weight + sdf) / (weight + 1), tsdf)
-        weight = weight + update.float()
-        if index % 50 == 0:
-            log(f"fuse: view {index + 1}/{len(cameras)} ({time.perf_counter() - began:.0f}s)")
-    shape = (len(x), len(y), len(z))
-    return tsdf.reshape(shape).cpu().numpy(), weight.reshape(shape).cpu().numpy()
-
-
-def extract(tsdf, weight, axes, voxel):
-    """Marching cubes on the zero level of the fused field; returns metres, faces, normals."""
-    field = np.where(weight > 0, tsdf, 1.0).astype(np.float32)
-    vertices, faces, normals, _ = measure.marching_cubes(field, level=0.0, spacing=(voxel,) * 3)
-    origin = np.array([axes[0][0], axes[1][0], axes[2][0]])
-    return vertices + origin, faces, normals
+def write_glb(path: Path, vertices, faces, normals, colours) -> dict:
+    """GLB with positions, normals and vertex colours; reloaded to confirm the normals."""
+    mesh = trimesh.Trimesh(
+        vertices=vertices,
+        faces=faces,
+        vertex_normals=normals,
+        vertex_colors=colours,
+        process=False,
+    )
+    path.write_bytes(trimesh.exchange.gltf.export_glb(trimesh.Scene(mesh), include_normals=True))
+    back = trimesh.load(path, force="mesh", process=False)
+    data = path.read_bytes()
+    length = int.from_bytes(data[12:16], "little")  # GLB: 12-byte header, then the JSON chunk
+    gltf = json.loads(data[20 : 20 + length])
+    attributes = sorted(
+        {a for m in gltf["meshes"] for p in m["primitives"] for a in p["attributes"]}
+    )
+    return {
+        "file": path.name,
+        "bytes": path.stat().st_size,
+        "vertices": len(back.vertices),
+        "faces": len(back.faces),
+        "attributes": attributes,
+        "bounds_m": np.round(back.bounds, 3).tolist(),
+    }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("run", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--splat", type=Path, help="folder with scene.ply and cameras.json")
+    parser.add_argument(
+        "--frame", type=Path, help="scene_frame.json (default RUN/scene_frame.json)"
+    )
+    parser.add_argument("--nav", type=Path, help="reference nav folder (default RUN/nav)")
+    parser.add_argument("--mesh", type=Path, help="check this mesh instead of building one")
     parser.add_argument("--voxel", type=float, default=0.02, help="metres")
     parser.add_argument("--trunc", type=float, default=0.06, help="metres")
-    parser.add_argument("--box", type=float, default=4.0, help="half width in x and y, metres")
-    parser.add_argument("--z-min", type=float, default=-0.3, help="bottom of the grid, metres")
-    parser.add_argument("--z-max", type=float, default=3.2, help="top of the grid, metres")
+    parser.add_argument("--margin", type=float, default=2.5, help="metres around the cameras")
+    parser.add_argument("--max-range", type=float, default=6.0, help="metres of depth used")
     parser.add_argument("--long-side", type=int, default=480)
+    parser.add_argument("--min-faces", type=int, default=1000, help="smallest component kept")
+    parser.add_argument("--web-faces", type=int, default=200_000)
     parser.add_argument("--device", default="cuda:0")
     args = parser.parse_args()
 
     run = args.run.resolve()
     out = (args.out or run / "mesh").resolve()
     out.mkdir(parents=True, exist_ok=True)
-    frame = SceneFrame.load(run / "scene_frame.json")
-    model = load_ply(run / "splat" / "scene.ply", args.device)
-    cameras, _ = load_cameras(run / "splat" / "cameras.json")
-
-    # Grid centre: the middle of the camera positions, in aligned metres.
-    centres = np.array([frame.to_aligned(c.camera_to_world[:3, 3][None])[0] for c in cameras])
-    centres *= HALF_CAMERA_HEIGHT_M
-    centre_xy = np.median(centres[:, :2], axis=0)
-    axes = grid_axes(args.box, (args.z_min, args.z_max), args.voxel, centre_xy)
-
-    print(f"grid {len(axes[0])} x {len(axes[1])} x {len(axes[2])} voxels of {args.voxel} m")
-    tsdf, weight = fuse(model, cameras, frame, axes, args.trunc, args.long_side, args.device)
-    vertices, faces, normals = extract(tsdf, weight, axes, args.voxel)
-
-    import trimesh
-
-    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, vertex_normals=normals, process=False)
-    parts = mesh.split(only_watertight=False)
-    largest = max(parts, key=lambda p: len(p.faces))
-    mesh = largest
-    mesh.export(out / "mesh.ply")
+    splat = (args.splat or run / "splat").resolve()
+    frame = SceneFrame.load(args.frame or run / "scene_frame.json")
+    transform = FloorTransform.from_frame(frame)
+    timings = {}
     summary = {
-        "voxel_m": args.voxel,
-        "truncation_m": args.trunc,
-        "box_half_m": args.box,
-        "grid_bottom_m": args.z_min,
-        "grid_top_m": args.z_max,
-        "cameras": len(cameras),
-        "vertices": len(mesh.vertices),
-        "faces": len(mesh.faces),
-        "components_kept": 1,
-        "components_dropped": len(parts) - 1,
-        "watertight": bool(mesh.is_watertight),
-        "bounds_m": mesh.bounds.round(3).tolist(),
-        "metres_per_world_unit": metres_per_world_unit(frame),
+        "frame": "floor frame of the nav grid: x, y, z metres, z up, floor z = 0; "
+        "floor = (world - origin) @ rotation.T * metres_per_unit",
+        "world_to_floor": {
+            "rotation": transform.rotation.tolist(),
+            "origin": transform.origin.tolist(),
+            "metres_per_unit": transform.mpu,
+        },
+        "inputs": {"splat": str(splat), "frame": str(args.frame or run / "scene_frame.json")},
     }
-    (out / "mesh.json").write_text(json.dumps(summary, indent=1) + "\n")
-    print(json.dumps(summary, indent=1))
+
+    began = time.perf_counter()
+    model = load_ply(splat / "scene.ply", args.device)
+    cameras, splits = load_cameras(splat / "cameras.json")
+    if args.mesh is not None:
+        keep = [i for i, s in enumerate(splits) if s != "train"]
+        cameras, splits = [cameras[i] for i in keep], [splits[i] for i in keep]
+    views = render_views(
+        model,
+        cameras,
+        splits,
+        args.long_side,
+        args.device,
+        args.max_range / transform.mpu,
+        keep_rgb=args.mesh is None,
+    )
+    timings["render_s"] = round(time.perf_counter() - began, 1)
+    train = [v for v in views if v.split == "train"]
+    held_out = [v for v in views if v.split != "train"]
+    print(f"views: {len(train)} training, {len(held_out)} held out")
+
+    if args.mesh is None:
+        camera_xyz = transform.to_floor(np.array([c.centre for c in cameras]))
+        box, box_info = volume_box(
+            camera_xyz, opaque_gaussians(model, transform), args.voxel, args.margin
+        )
+        del model
+        torch.cuda.empty_cache()
+        summary["box"] = box_info
+        print(f"box {box.shape} voxels of {box.voxel} m, {box.count / 1e6:.0f}M; {box_info}")
+
+        began = time.perf_counter()
+        tsdf, weight = fuse_tsdf(train, transform, box, args.trunc, args.device)
+        timings["fuse_s"] = round(time.perf_counter() - began, 1)
+        summary["observed_voxel_share"] = float((weight > 0).mean())
+
+        began = time.perf_counter()
+        vertices, faces, normals = extract_surface(tsdf, weight, box)
+        del tsdf, weight
+        vertices, faces, normals, _, parts = keep_components(
+            vertices, faces, normals, args.min_faces
+        )
+        timings["extract_s"] = round(time.perf_counter() - began, 1)
+
+        began = time.perf_counter()
+        colours = vertex_colours(vertices, transform, train, 2 * args.voxel, args.device)
+        timings["colour_s"] = round(time.perf_counter() - began, 1)
+        mesh = trimesh.Trimesh(
+            vertices=vertices,
+            faces=faces,
+            vertex_normals=normals,
+            vertex_colors=colours,
+            process=False,
+        )
+        mesh.export(out / "mesh.ply")
+        summary.update(
+            {
+                "voxel_m": args.voxel,
+                "truncation_m": args.trunc,
+                "cameras_fused": len(train),
+                "cameras_held_out": len(held_out),
+                "vertices": len(vertices),
+                "faces": len(faces),
+                "components": parts,
+                "watertight": bool(mesh.is_watertight),
+                "bounds_m": np.round(mesh.bounds, 3).tolist(),
+            }
+        )
+    else:
+        del model
+        torch.cuda.empty_cache()
+        mesh = trimesh.load(args.mesh, force="mesh", process=False)
+        vertices, faces = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)
+        normals = np.asarray(mesh.vertex_normals, float)
+        floorish = (np.abs(vertices[:, 2]) < 0.05) & (np.abs(normals[:, 2]) > 0.9)
+        if floorish.any() and np.median(normals[floorish, 2]) < 0:
+            normals = -normals  # orient into free space: the floor faces up
+        summary.update({"mesh": str(args.mesh), "vertices": len(vertices), "faces": len(faces)})
+
+    # Checks.
+    began = time.perf_counter()
+    checks = {"held_out_depth": held_out_depth(vertices, faces, transform, held_out, args.device)}
+    checks["floor"] = floor_check(vertices, normals, faces)
+    checks["ceiling"] = ceiling_check(vertices, normals, faces)
+    ceiling = checks["ceiling"].get("height_m") or 2.5
+    band = (1.9, max(ceiling - 0.2, 2.2))
+    checks["walls"] = wall_layers(vertices, normals, band)
+    timings["checks_s"] = round(time.perf_counter() - began, 1)
+    summary["checks"] = checks
+    print(json.dumps({k: v for k, v in checks.items() if k != "walls"}, indent=1)[:3000])
+    print({k: v for k, v in checks["walls"].items() if k != "walls"})
+
+    # Web exports.
+    if args.mesh is None:
+        began = time.perf_counter()
+        exports = [write_glb(out / "mesh.glb", vertices, faces, normals, colours)]
+        v, f, n, c, cell = decimate_to(vertices, faces, args.web_faces, normals, colours)
+        exports.append(
+            write_glb(out / "mesh_web.glb", v, f, n, c) | {"cluster_cell_m": round(cell, 4)}
+        )
+        timings["export_s"] = round(time.perf_counter() - began, 1)
+        summary["exports"] = exports
+
+    # Walkable surface against the reference nav grid.
+    reference_dir = args.nav or run / "nav"
+    if (reference_dir / "grid.json").exists():
+        began = time.perf_counter()
+        reference = load_navgrid(reference_dir)
+        grid = mesh_navgrid(
+            vertices,
+            faces,
+            normals,
+            reference.camera_path_xy,
+            transform,
+            anchor_xy=reference.origin_xy,
+        )
+        grid.path_breaks = reference.path_breaks
+        save_navgrid(grid, out)
+        summary["nav"] = {
+            "reference": str(reference_dir),
+            "mesh_grid": {"origin_xy": grid.origin_xy, "shape_yx": list(grid.shape), **grid.stats},
+            "reference_stats": reference.stats,
+            "comparison": compare_grids(reference, grid),
+        }
+        cv2.imwrite(str(out / "nav_overlay.png"), overlay_picture(reference, grid))
+        cv2.imwrite(str(out / "floor_overlay.png"), overlay_picture(reference, grid, "floor_seen"))
+        timings["nav_s"] = round(time.perf_counter() - began, 1)
+        print(json.dumps(summary["nav"]["comparison"], indent=1))
+
+    summary["timings"] = timings
+    if torch.cuda.is_available():
+        summary["gpu_peak_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
+    (out / "mesh.json").write_text(json.dumps(summary, indent=1, default=float) + "\n")
+    print(json.dumps(timings))
 
 
 if __name__ == "__main__":
