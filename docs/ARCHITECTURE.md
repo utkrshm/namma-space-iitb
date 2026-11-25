@@ -2,6 +2,49 @@
 
 The diagram outlines the components of the proposed capture-to-navigation pipeline. Their responsibilities are explained below; project scope and required outcomes are defined in [GOALS.md](GOALS.md).
 
+## Round 2: frozen WP4 decision and WP3b handoff
+
+**Decision, 25-11-26:** freeze WP4's current model choice on **SILICA** for
+reflective-surface segmentation and depth estimation. This is an adopted design
+decision and research freeze, not a claim that an integrated production module is
+complete or that SILICA reliably detects every mirror. SILICA's released model is
+glass-focused; mirror recall and transfer to independent scenes remain open.
+
+```text
+RGB + registered cameras → WP2 raw MVSAnywhere and DA2 gap fallback
+RGB → SILICA predicted reflective mask + relative disparity
+WP2 non-reflective depth + SILICA disparity/mask → aligned SILICA surface depth
+WP2 depth outside mask + aligned SILICA depth inside mask → WP3b depth regularizer
+RGB + SILICA mask → 2.5 cm grainy gray surface target → WP3b splat training
+```
+
+- Retain frame IDs, source identity, timestamps, image transforms, camera
+  intrinsics and poses. Depth means positive OpenCV camera-Z in the WP2 scene's
+  units; convert to metres only with a documented scale. Masks and depth must
+  share a documented grid and pixel-centre transform before fusion.
+- SILICA's output is relative disparity, not inherently metric depth. Its
+  alignment uses available WP2 depth in predicted non-reflective regions, never
+  evaluation reference depth or masks. Record fit support, coefficients,
+  uncertainty, invalid pixels and failures. Preserve valid raw MVSA plus the
+  existing DA2-guided gap fallback outside the reflective mask; substitute valid
+  aligned SILICA surface depth inside it. An absent or failed alignment remains
+  explicit rather than silently being labelled correct.
+- For visual training targets, replace pixels in the SILICA segmentation mask
+  with world-consistent grainy gray cells **0.025 m (2.5 cm)** wide, using
+  `#D3D3D3` and `#A9A9A9`, with scale conversion documented for non-metric
+  scenes. Preserve original images and respect foreground occluders and uncertain
+  boundaries. This intentionally changes reflective appearance; it is not a
+  view-dependent reflection renderer.
+- Ensure the chosen depth target is the one actually consumed by the trainer,
+  including when world-plane priors would otherwise override it. SfM seeds and
+  training-created geometry can still introduce ghosts and need separate checks.
+  Actual integration into WP3b is pending; the current experiment-only adapter
+  is not the production contract implementation.
+
+The research history is under [docs/mirrors](mirrors/). Key limitations include
+the 250×250 experimental depth grid, filtered cameras with missing depth, lack
+of a verified floor in the initial 3DRef baseline, and blurred/ghosted splats.
+
 ```text
                         SMARTPHONE
                             │

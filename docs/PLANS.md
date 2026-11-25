@@ -14,6 +14,90 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 25-11-26 14:28:30 IST — Freeze WP4 on SILICA and hand off to WP3b
+
+- **Status:** Adopted model choice and research freeze; production integration pending.
+- **Decision:** Use SILICA for reflective-surface segmentation and relative depth, align its disparity to WP2 non-reflective depth, use aligned surface depth for WP3b regularization, and replace predicted reflective RGB with world-consistent grainy gray cells of width 2.5 cm. Outside the predicted reflective mask keep the WP2 raw-MVSA and DA2 gap-fallback contract.
+- **Rationale and trade-offs:** Establish a single handoff for pipeline redesign; SILICA is glass-focused and its mirror detection/generalization remain unproven. Gray cells intentionally remove visible reflective appearance. Invalid alignments, mask uncertainty, camera filtering, ghost seeds and depth scale need explicit handling.
+- **Affected components:** WP4 SILICA assets and documented handoff; planned WP3b training inputs and visual targets; architecture. Frozen implementations are not claimed to have been changed.
+- **Completion criteria:** Architecture and WP3b documentation updated, WP4 assets consolidated and comparisons removed per user request; implementation and independent validation remain tracked separately.
+
+## 25-11-26 00:47:00 IST — Reflective-depth splat experiment
+
+- **Status:** experiment completed; qualitative gray-surface fidelity remains poor.
+- **Decision:** Freeze the existing WP2 and world-plane WP3a implementations. Use an experiment-only trainer prior wrapper to substitute valid MVSA-aligned SILICA depth at predicted reflective pixels after WP3a plane selection, and suppress invalid reflective depth rather than borrow WP2 there. Preserve WP2/WP3a outside those pixels. Use supplied poses without pose refinement and deterministic world-anchored gray targets. Use predicted glass and mirror masks, never reference labels. Maintain a source-position holdout and provenance, explicitly recording coverage and invalid/outlier quarantine.
+- **Holdout audit:** The existing MVSA job uses held-out images as source views for 293 of 403 training targets. Create a separate job with those source views removed; 393 training targets retain at least two sources. The existing SfM point cloud was triangulated using all images, so this measure alone does not make the resulting evaluation fully independent; disclose that limitation and do not label it a strict unseen-image evaluation.
+- **Outlier policy:** For this indoor experiment, quarantine nonfinite, nonpositive and camera-Z values over 50 m, including the known 7,539 m extrapolation; never clip them to the bound. Preserve per-frame counts and flag that the bound is an experimental plausibility assumption, not ground truth. Where reflective depth is invalid, paint constant `#D3D3D3` and leave depth unsupervised rather than retain reflected RGB or fabricate a world coordinate.
+- **CUDA extension recovery:** The first splat render failed because no `nvcc` toolkit was found. An existing PyTorch 2.14.1/CUDA 12.6 `gsplat_cuda.so` cache loads and passed a real CUDA render and backward; load it through an experiment-only adapter, record its SHA-256, and resume only with identical dataset, configuration and split. This avoids changing frozen modules or installing a toolkit.
+- **Rationale:** Trainer plane targets otherwise override reflective depth, and missing predictions cannot mean non-reflective. World-space texture reduces cross-view inconsistency. Supplied poses and frozen stages enable a controlled experiment.
+- **Affected components:** Only experiment code/configuration and separate outputs; frozen modules unchanged.
+- **Completion criteria:** Validated real-data inputs, tests, real splat training and a visual spotcheck, or a precise external failure and preserved evidence.
+
+## 25-11-26 00:36:28 IST — Isolated known-pose MVSA for excluded cameras
+
+- **Status:** adopted.
+- **Decision:** Load the supplied-pose reconstruction without the 30-track filter for an isolated six-frame MVSA experiment, validating poses and source views; fit existing SILICA disparity against predicted non-glass MVSA depth only.
+- **Rationale:** Supplied metric camera poses remain useful for stereo despite sparse tracks, but relaxing the production loader would change its safety contract. Results are experimental, not frozen WP2 output.
+- **Affected components:** Separate experiment code and output folder; no production changes or splat training.
+- **Completion criteria:** Real per-frame MVSA predictions, fit diagnostics and inspectable metric depth maps, or explicit failures.
+
+## 25-11-26 00:04:14 IST — Six-frame WP2 fallback alignment attempt
+
+- **Status:** adopted.
+- **Decision:** Run frozen WP2 splat fallback for the six excluded frames, using only accepted per-camera SfM fits under its existing 30-point and quality gates; align SILICA on its predicted non-glass pixels only if a valid prior exists. Do not use reference masks or depth or compare prior results.
+- **Rationale:** Missing stereo does not justify fabricating a monocular fit or relaxing WP2's established reliability contract. Record fallback flags and failures separately from existing results.
+- **Affected components:** Isolated SILICA experiment and a new outputs folder; frozen WP2 unchanged.
+- **Completion criteria:** Per-frame fallback and alignment results or explicit evidence of blockers.
+
+## 25-11-26 13:04:07 IST — Experimental 2DGS renderer on 3DRef
+
+- **Status:** Adopted as a separate experiment; WP2 and WP3a remain frozen.
+- **Decision:** Train using gsplat's genuine `rasterization_2dgs` surfel renderer in an isolated adapter around the existing trainer, reusing the 512px SILICA-only gray targets and depth regularizers. Retain the 1.5M cap, supplied poses, schedule, MCMC refinement, and other baseline settings, except disable the 3D needle penalty that is not appropriate for 2D surfels. Explicitly mark saved artifacts as 2DGS and render with the 2DGS backend.
+- **Rationale and trade-offs:** Compare a planar primitive renderer against the previous 3D Gaussian renderer for blurred reflective surfaces, without modifying production code. This uses the project's existing 3D MCMC optimization with 2DGS rasterization and depth/normal losses, not a full unmodified official 2DGS training implementation; standard 3DGS viewers may interpret the PLY differently.
+- **Affected components:** Experimental renderer adapter and outputs only; no change to frozen modules or captured inputs.
+- **Completion criteria:** Real CUDA forward/backward and short training verification, followed by a full run if feasible; save metrics and visibly inspect same-pose comparisons, reporting assumptions and differences.
+
+## 25-11-26 11:43:55 IST — SILICA-only finer-grain gray splat
+
+- **Status:** Adopted; supersedes the softer-color attempt, interrupted at the user's correction.
+- **Decision:** Use SILICA masks only, original gray colors #A9A9A9 and #D3D3D3, and 0.025 m world-space grain cells (half the original 0.05 m). Retain the 512×512 and 1.5M-cap configuration, with separate outputs and temporary comparison images.
+- **Rationale:** The user requested smaller individual grain cells, not a lower-contrast color palette. SILICA may not identify all mirrors; only predicted glass regions are masked.
+- **Affected components:** Experiment-only preparation and training output.
+- **Completion criteria:** New trained splat and 15 temporary same-camera comparisons delivered if the run succeeds.
+
+## 25-11-26 11:38:39 IST — SILICA-only softer gray splat
+
+- **Status:** Superseded by the finer-grain original-color decision; the initial run was interrupted.
+- **Decision:** Repeat the 512×512, 1.5-million-Gaussian-cap experiment using only predicted SILICA glass masks, without EBLNet mirror masks. Reduce grain contrast to gray RGB 184/196 and enlarge world-voxel cells from 0.05 m to 0.10 m; use mid-gray 190 where surface depth is invalid. Keep the frozen WP2/WP3a boundary and prior selection otherwise consistent.
+- **Rationale and trade-offs:** Isolate the requested mask change and reduce the visibility and frequency of gray speckle. SILICA glass masks are not a validated mirror detector; excluded reflective pixels remain untreated. Both mask source and grain change, so differences cannot be attributed to one alone.
+- **Affected components:** Experiment-only preparation and new run directory; frozen WP2/WP3a and prior experiment remain unchanged.
+- **Completion criteria:** Real-data validation and a completed 512px splat run; 15 temporary same-camera comparisons delivered without retaining those image files.
+
+## 25-11-26 09:14:03 IST — Higher-resolution gray-surface splat
+
+- **Status:** Adopted for an experimental run, subject to GPU preflight.
+- **Decision:** Repeat the supplied-pose gray-reflective experiment with 512×512 RGB training targets and a maximum of 1.5 million Gaussians. Retain the prior experiment's 250×250 depth supervision grid, depth selection, predicted masks, and gray-color policy; construct 512×512 targets from source RGB and the existing masks/depth. Run in an isolated output folder without modifying frozen WP2 or WP3a.
+- **Rationale:** Test whether greater image resolution and Gaussian capacity reduce the previously observed blur. A single run changes both parameters and cannot isolate their individual contributions. Depth-grid upsampling for gray texturing does not create new depth information.
+- **Affected components:** Experiment-only preparation, training configuration, and outputs under `outputs/openings`; temporary comparison figures are removed after requested delivery.
+- **Completion criteria:** Real GPU preflight and, if feasible, a trained splat plus 15 same-camera RGB target/depth/mask/rendered-RGB/rendered-depth comparisons delivered without retained image files.
+
+## 25-11-26 02:05:09 IST — Compare mirror-masked depth replacements
+
+- **Status:** Adopted as an offline experiment; no production change.
+- **Decision:** On normal 3DRef views and six previously filtered cameras, compare raw WP2/MVSA depth against replacing depth inside the externally trained EBLNet mirror mask with aligned SILICA or GW-Depth predictions; keep WP2 depth outside the mask. Save distinct artifacts and identify any unavailable or invalid values.
+- **Rationale:** Test user-requested alternate depth priors on the same predicted mirror region while preserving clear per-pixel provenance and identical comparison grids. EBLNet and GW-Depth may not identify mirrors accurately, and 3DRef raycast depths are approximate references.
+- **Affected components:** Experiment code and derived outputs only; frozen WP2/WP3a remain unchanged.
+- **Completion criteria:** Real-input comparisons with explicit masks, reference, coverage and units, including the six known-pose MVSA-bypass frames; report limitations without silently substituting invalid depth.
+
+## 24-11-26 15:34:06 IST — Isolated mirror and glass evaluation
+
+- **Status:** Adopted for experimental evaluation; production integration not decided.
+- **Decision:** Compare pretrained Mirror3D, MonoGlass3D, SILICA, externally pretrained EBLNet, GW-Depth, and the WP2/WP4 baseline where runnable. Keep experiment code and configuration under `experiments/mirror-seg-n-depth`, with documented evaluation inputs and per-method provenance; keep generated outputs under the shared outputs `openings` directory. Do not use 3DRef-trained EBLNet weights or add WP-specific dependencies.
+- **Rationale and trade-offs:** Evaluate physical reflective surfaces and segmentation on common, properly aligned references, while exposing coverage, calibration, training overlap, and dataset limitations. Mirage 18k offers marker-based glass depth reference; 3DRef offers mirror masks and mesh-derived depth. Models and datasets differ in modality and reference independence.
+- **Affected components:** Experimental scripts and configs, `docs/mirrors/`, data/weights locations and outputs. No production contract change is adopted.
+- **Implementation steps:** Audit datasets, checkpoints and existing runtimes; implement and verify common metrics and adapters for real accessible models; run feasible comparisons and report unavailable runs with concrete blockers.
+- **Completion criteria:** Reproducible evidence for genuine available methods, common-support and coverage metrics, qualitative results, and clear reports of missing runs without substituted predictions.
+
 ## 12-11-26 12:14:48 IST — spacegen WP4: openings decided from geometry (mirror / glass / doorway / unknown)
 
 - **Status:** adopted (branch `r2/openings`); steps 1 and 2 done; step 3 (openings from SfM rays on wall planes, B2 of the audit) not started.

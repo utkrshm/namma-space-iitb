@@ -54,6 +54,12 @@ These are also in `spacegen/contracts.py`.
 
 ## Stage contracts
 
+**WP4 model choice frozen:** SILICA is the adopted model for reflective
+segmentation and depth. Its aligned-depth and 2.5 cm gray-target WP3b handoff
+is planned, not yet integrated in this package; see the
+[Round 2 handoff](../../docs/ARCHITECTURE.md#round-2-frozen-wp4-decision-and-wp3b-handoff).
+The table below describes existing behavior, not a claim of completed integration.
+
 | Stage | Module | Input | Output |
 | --- | --- | --- | --- |
 | ingest | `ingest.py` | video file or image folder | `frames.json`: `name`, `index`, `position`, `timestamp_s`, `sharpness`, `width`, `height`. Images are upright, long side ≤ `ingest.max_long_side`. |

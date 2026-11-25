@@ -2,11 +2,175 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `04-11-26 05:06:30 IST`
+**Last updated:** `25-11-26 14:28:30 IST` (WP4 SILICA model-choice freeze)
+
+## Current decision: WP4 frozen on SILICA
+
+- WP4 research is frozen on SILICA for reflective segmentation and surface-depth
+  estimation. The adopted WP3b handoff is SILICA disparity aligned to WP2
+  non-reflective depth as a depth regularizer, with SILICA-masked reflective RGB
+  replaced by 2.5 cm grainy gray cells. See [architecture](ARCHITECTURE.md) and
+  [decision log](PLANS.md). This is an adopted design; integration and validation
+  are still pending. SILICA's mirror recall and generalization remain unproven.
+- Comparison-only methods, weights, implementations and generated comparison
+  outputs were removed at the user's request. The baseline camera/depth inputs
+  needed by retained SILICA/splat artifacts and the active 2DGS run were kept;
+  historical results in older entries may refer to removed files. Original
+  captures and shared WP assets were not removed.
+- The 2DGS experiment was still running when the freeze was recorded; its
+  intermediate checkpoint results must not be described as final.
+- Historical status entries below are preserved for context; older claims about
+  unavailable GW-Depth or WP2/WP4 predictions, pending 3DGS completion, and a
+  GPU outage predate later runs and do not describe the current state.
+
+## Reflective-depth splat experiment — training completed
+
+- SILICA and EBLNet MSD mirror inference completed on all 543 seq1 RGB frames;
+  separate train-source-only MVSA has also completed. Dataset preparation and
+  array validation completed: 399 training frames prepared, 10 rejected for
+  insufficient safe MVSA sources, and frame `1689496474.453000` recorded as
+  empty glass. WP3a completed 22 world planes. Splat training completed 30,000
+  steps with 300,000 Gaussians in 1,677 seconds; the first
+  render attempt failed because no CUDA toolkit was found; a cached gsplat
+  extension passed an actual CUDA render/backward check and is recorded in
+  `reflective-splat-train-v1/gsplat-extension.json`. The Mask2Former load
+  reported two missing encoder layernorm parameters and unexpected relative
+  position indices; retain this compatibility caveat with the run.
+- The candidate WP3a trainer replaces loaded depth with plane targets where
+  available (`Priors.get`), so a selected SILICA target cannot simply be written
+  to the depth directory without violating the requested reflective-pixel prior.
+  An experiment-only wrapper now applies WP2 and reflective SILICA targets after
+  that override; end-to-end validation remains necessary.
+- Full-frame predicted glass/mirror coverage, grid registration and visible
+  surface/occluder treatment are not yet established. The 7539 m outlier and
+  other invalid depths require a recorded quarantine policy; frame
+  `1689496474.453000` has an empty predicted glass mask. See
+  `experiments/mirror-seg-n-depth/splat-adapter/README.md`.
+- The existing baseline MVSA used holdout views as sources for 293 of 403 train
+  targets. A new job removes them (393 targets retain two or more train sources).
+  Two of the six bypass maps also need rerunning after removal; four are safely
+  reused. Original SfM points nevertheless used all images, so evaluation will
+  not be a strict unseen-image test.
+- Visual spotcheck: inspected original, SILICA glass overlay and generated gray
+  target for `1689496413.994667` in
+  `outputs/openings/reflective-splat-mvsa-six-train-only/spotcheck-grain.png`.
+  The glass windows are replaced by coarse gray patches while most visible dark
+  window frames remain. This single view does not validate mirror predictions,
+  all occluders, transparent-surface depth, or cross-view registration. An
+  earlier parity-based hash produced a checkerboard and was replaced by a mixed
+  voxel hash before dataset generation.
+- Inspected the actual prepared target
+  `outputs/openings/reflective-splat-dataset-v1/actual-input-spotcheck.png`:
+  a window region is replaced with coarse gray while the surrounding corridor
+  remains. This does not prove transparent-depth or occluder accuracy in all
+  views. `validation.json` records glass/mirror coverage and quarantine counts.
+- Model, checkpoint, camera poses, metrics and train/holdout renders are under
+  `outputs/openings/reflective-splat-train-v1/splat/`. Holdout PSNR 18.27 dB,
+  SSIM 0.695 and LPIPS 0.399 are against unmodified holdout RGB; the holdout
+  images also contributed to upstream SfM, so they do not measure independent
+  fidelity to the modified reflective targets. Inspection of
+  `evaluation/train/0000.jpg`, `evaluation/train/0039.jpg`, and
+  `evaluation/val/0000.jpg` shows blurred/ghosted windows and the trained splat
+  does not faithfully reproduce the coarse gray target in those views.
+- At the 250×250 training grid, 108,007 reflective pixels with invalid disparity
+  and 2,875 over 50 m were quarantined. On `1689496544.994667`, 1,370 invalid
+  and one over-50 m reflective pixels were quarantined. Fresh seeded SILICA
+  inference was refit rather than using the earlier 7,539 m map directly.
+
+## Six-frame supplied-pose MVSA experiment
+
+- Isolated unfiltered supplied-pose MVSA ran successfully on all six previously
+  excluded cameras; all six have positive 250×250 depth predictions and SILICA
+  non-glass disparity fits. Outputs, maps, selection and fit diagnostics are in
+  `outputs/openings/silica/seq1/known-pose-mvsa-six/`.
+- Two source views for 1689496544.994667 have zero shared SfM tracks; selection
+  relies on pose proximity and orientation, not verified scene overlap. Its
+  alignment has 11,041 nonpositive-disparity pixels discarded. The results are
+  experimental, not the frozen WP2 contract or measured ground truth.
+- See `experiments/mirror-seg-n-depth/silica/KNOWN_POSE_SIX.md` for commands,
+  provenance, limitations and verification. No splat training was started.
+
+## Six-frame fallback attempt
+
+- Frozen WP2 fallback was invoked for the six missing-MVSA glass frames. Each
+  has only 8–27 observed triangulated tracks, below WP2's 30-point minimum, and
+  no accepted DA2 fit. Consequently no pixels were filled and no SILICA depth
+  alignment was produced. More genuine, verified track observations would be
+  needed for a new WP2 fit; no reference masks or depth were used.
+- Results and exact per-frame counts are in
+  `outputs/openings/silica/seq1/wp2-da2-fallback-six/report.json`; run and test
+  instructions are in `experiments/mirror-seg-n-depth/silica/FALLBACK.md`.
+
+## WP4 benchmark update
+
+- A read-only 3DRef floor replay found that the original sparse-only call
+  rejected every candidate layer; adding cached dense WP2 depth yielded an
+  unverified floor candidate. Thirty 2DGS checkpoint-step-15,001 training views
+  were inspected and 15 sent. Grid provenance, visual observations and limits
+  are recorded in [3DRef 2DGS diagnostic](mirrors/3dref-2dgs-diagnostic.md).
+- A 512×512 SILICA-mask gray-target experiment using gsplat's 2DGS rasterizer
+  was queued on 25-11-26 in a separate non-agent terminal. Real CUDA
+  forward/backward at 1.5M primitives and a two-step real-data training smoke
+  run passed. It reuses the prior run's matching WP3a plane targets and applies
+  the same depth handoff; the project MCMC trainer is a hybrid, not the complete
+  original 2DGS optimizer. The first preflight attempt timed out recomputing
+  planes before any training; the successful smoke reused validated targets.
+  The full run and configured temporary comparison delivery have not been
+  monitored. Log: `outputs/openings/reflective-splat-2dgs-512-silica-fine-v1.log`.
+- On 25-11-26 the SILICA-only lower-contrast gray run was interrupted after the
+  user clarified that the original colors should be retained. A separate 512×512,
+  1.5-million-cap run was queued with SILICA-only masks, original gray values
+  169/211 and finer 0.025 m cells. Terminal admission is recorded, but completion
+  and configured 15-image delivery have not been checked. Log:
+  `outputs/openings/reflective-splat-512-silica-fine-v4.log`.
+- A 512×512, 1.5-million-Gaussian-cap gray-surface experiment was queued in a
+  separate Herdr terminal on 25-11-26 after a real 1.5-million-Gaussian CUDA
+  render/backward/optimizer probe. The queue prepares fresh RGB targets, retains
+  250×250 prior grids, validates the inputs and trains with an 85% GPU-memory cap.
+  It is configured to send 15 temporary comparisons and remove those images;
+  completion and delivery have not been checked. Queue/log paths are
+  `experiments/mirror-seg-n-depth/splat-adapter/run_512_15m.sh` and
+  `outputs/openings/reflective-splat-512-15m-v2.log`.
+- A 30,000-step supplied-pose gray-reflective 3DRef splat was trained at
+  `outputs/openings/reflective-splat-train-v1/splat/scene.ply`; inspected views
+  show blurred/ghosted windows rather than the intended gray target. Its
+  held-out scores use unmodified images and are not strictly independent.
+- Nine offline EBLNet-mirror-masked SILICA/MVSA versus GW-Depth/MVSA comparisons
+  are in `outputs/openings/mirror-seg-n-depth/experiments/eblnet-mirror-depth-fusion/`.
+  Masks are model predictions; conditional scores do not establish mirror accuracy.
+- SILICA relative disparity was aligned per frame to WP2 MVSA predicted non-glass
+  depth and evaluated on the fixed seq1 glass cohort. The comparison metrics
+  were removed during the 25-11-26 cleanup; aligned SILICA maps were retained.
+- A supplied-pose 3DRef seq1 baseline ran Niantic MVSA and the hole-only WP2
+  fallback on 459 retained cameras; WP4 returned three `unknown` opening planes.
+  This is a transductive known-pose run, not an unknown-pose end-to-end result.
+  GW-Depth ran on 77 glass frames. Independently checked scores and their depth
+  convention, coverage, mask-registration and model-checkpoint limitations are in
+  `outputs/openings/mirror-seg-n-depth/experiments/3dref-current/REPORT.md`.
+- The opt-in root `reflectives` group is installed and its imports and dependency
+  consistency were checked. SILICA and Mirror3D require incompatible upstream
+  stacks, so each has an independently locked `reflectives` uv project under its
+  experiment directory. Both ran real GPU inference on 57 seq1 mirror test frames;
+  SILICA also ran on 77 glass frames. The outputs have been independently rescored.
+  SILICA's 3DRef training exposure prevents an unseen-scene claim, and neither
+  run establishes metric surface depth. See their experiment READMEs and outputs.
+- Two externally pretrained EBLNet checkpoints ran on 3DRef test masks using CUDA;
+  independent rescoring verified their segmentation metrics. Comparison files
+  were subsequently removed; the historical summary is in
+  [WP4 experiment history](mirrors/WP4-experiments-explained.md).
+- The joint benchmark remains incomplete: MonoGlass3D, GW-Depth and the WP2/WP4
+  baseline did not produce predictions because of missing runtime
+  dependencies, unavailable weights or a missing registered dataset handoff. No
+  model depth metrics are available. See `experiments/mirror-seg-n-depth/` for
+  feasibility notes and `outputs/openings/mirror-seg-n-depth/experiments/3dref-eblnet/`
+  for the partial report and three visual comparisons.
+- The shared offline evaluator has targeted regression tests. Full test collection
+  in the openings environment failed because optional Torch and SciPy are absent;
+  no dependencies were installed for these experiments.
 
 ## Current Focus
 
-**Blocker (since 03-11-26 ~18:50 IST): the GPU is down.** `nvidia-smi` cannot get a
+**Historical blocker (03-11-26 ~18:50 IST): the GPU was down.** `nvidia-smi` could not get a
 device handle and CUDA finds no device; it needs an admin (reset, driver reload or a
 full power-off; see `outputs/automation/GPU_DOWN.md`). Everything below that needs the
 GPU is queued to run on its own when it returns (`outputs/automation/IMPROVE_LOOP.md`).
