@@ -2,9 +2,20 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `13-11-26 23:59:00 IST`
+**Last updated:** `25-11-26 17:18:00 IST`
 
 ## Current Focus
+
+**Splat → mesh → walkable surface (25-11-26 17:18 IST, branch `vyas-round-2-test`):**
+`spacegen.mesh` + `spacegen/scripts/splat_mesh.py` fuse the training views' rendered splat depth into a
+TSDF (box sized from cameras + fused depth range, cut to opaque-Gaussian percentiles), extract the
+surface only in observed cubes (the old ghost sheet behind every wall is gone), colour it, and write
+`mesh.glb` / `mesh_web.glb` (z-up floor frame of the nav grid) and a mesh-derived `nav/` grid
+(heights above a local floor). Outputs in `outputs/spacegen/r2/mesh/{m_block_v3,new_home_base_v2}`.
+Held-out depth agreement 0.13 % / 0.75 % median error (m-block / New Home base); walkable IoU against
+the depth grid 0.95 / 0.91. Found: New Home's splat floor sits 1–21 cm above the frame's z = 0 by room,
+and about half of the floor and many walls have a second, same-facing layer 3–5 cm away. Not done:
+the merged New Home splat (`exp/p3_fd`, unfinished), GLBs in a browser, quadric decimation (no library).
 
 **Round 2 one-command pipeline (13-11-26 23:59 IST, branch `r2/stages`):** `uv run spacegen run VIDEO --out RUN
 --preset round2 --until viewer_bundle` now makes the twin, `nav/`, `pois/` + `nav_demo.html` and

@@ -2,7 +2,7 @@
 
     python scripts/splat_mesh.py RUN [--splat DIR] [--frame scene_frame.json] [--out DIR]
         [--nav REF_NAV_DIR] [--voxel 0.02] [--trunc 0.06] [--margin M] [--long-side 480]
-        [--web-faces 200000] [--mesh EXISTING.ply] [--device cuda:0]
+        [--web-faces 200000] [--mesh EXISTING.ply] [--bundle nav_bundle.json] [--device cuda:0]
 
 1. Every camera of ``cameras.json`` is rendered (depth, RGB) at ``--long-side`` pixels.
 2. The voxel box is sized from the data (`spacegen.mesh.volume_box`); the training cameras'
@@ -95,6 +95,24 @@ def held_out_depth(vertices, faces, transform, views, device) -> dict:
     return pooled
 
 
+def viewer_from_floor(bundle_path: Path) -> dict:
+    """Row-major 4×4 matrix from the floor frame (the mesh) to web-viewer space, from a
+    ``nav_bundle.json`` (``viewer_from_world`` × world_from_floor)."""
+    transforms = json.loads(bundle_path.read_text())["transforms"]
+    w = transforms["world_to_floor"]
+    world_from_floor = np.eye(4)
+    world_from_floor[:3, :3] = np.asarray(w["rotation"]).T / w["metres_per_unit"]
+    world_from_floor[:3, 3] = w["origin"]
+    if transforms.get("viewer_from_world") is None:
+        return {"bundle": str(bundle_path), "matrix": None}
+    viewer = np.asarray(transforms["viewer_from_world"], float).reshape(4, 4)
+    return {
+        "bundle": str(bundle_path),
+        "matrix_row_major": (viewer @ world_from_floor).ravel().tolist(),
+        "source": transforms.get("viewer_from_world_source"),
+    }
+
+
 def write_glb(path: Path, vertices, faces, normals, colours) -> dict:
     """GLB with positions, normals and vertex colours; reloaded to confirm the normals."""
     mesh = trimesh.Trimesh(
@@ -132,6 +150,9 @@ def main() -> None:
     )
     parser.add_argument("--nav", type=Path, help="reference nav folder (default RUN/nav)")
     parser.add_argument("--mesh", type=Path, help="check this mesh instead of building one")
+    parser.add_argument(
+        "--bundle", type=Path, help="nav_bundle.json: adds viewer_from_floor to mesh.json"
+    )
     parser.add_argument("--voxel", type=float, default=0.02, help="metres")
     parser.add_argument("--trunc", type=float, default=0.06, help="metres")
     parser.add_argument(
@@ -304,6 +325,8 @@ def main() -> None:
         timings["nav_s"] = round(time.perf_counter() - began, 1)
         print(json.dumps(summary["nav"]["comparison"], indent=1))
 
+    if args.bundle is not None:
+        summary["viewer_from_floor"] = viewer_from_floor(args.bundle)
     summary["timings"] = timings
     if torch.cuda.is_available():
         summary["gpu_peak_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 2)
