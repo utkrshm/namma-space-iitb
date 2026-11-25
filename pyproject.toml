@@ -94,3 +94,11 @@ dev = [
     "pytest>=9.1.1",
     "ruff>=0.17.1",
 ]
+# Shared reflective-stage dependencies. SILICA uses its isolated uv project
+# because the upstream NumPy and Torch requirements conflict with this project.
+reflectives = [
+    "einops>=0.8",
+    "open3d>=0.19",
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
+]
