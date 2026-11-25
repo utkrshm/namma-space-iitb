@@ -264,6 +264,12 @@ def wall_layers(
         "separation_median_m": float(np.median(separation)) if len(separation) else None,
         "separation_p25_m": float(np.percentile(separation, 25)) if len(separation) else None,
         "separation_p75_m": float(np.percentile(separation, 75)) if len(separation) else None,
+        "separation_same_median_m": _median(
+            [s["separation_m"] for s in doubled if s["facing"] == "same"]
+        ),
+        "separation_opposite_median_m": _median(
+            [s["separation_m"] for s in doubled if s["facing"] == "opposite"]
+        ),
         "facing_same": int(sum(s["facing"] == "same" for s in doubled)),
         "facing_opposite": int(sum(s["facing"] == "opposite" for s in doubled)),
         "single_layer_tilt_median_deg": float(
@@ -278,6 +284,10 @@ def wall_layers(
         else None,
     }
     return summary
+
+
+def _median(values) -> float | None:
+    return float(np.median(values)) if len(values) else None
 
 
 def _measure_wall(p, pn, n, t, strip, min_strip_vertices, theta) -> dict:

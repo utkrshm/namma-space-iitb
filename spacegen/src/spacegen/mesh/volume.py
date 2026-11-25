@@ -97,7 +97,8 @@ def volume_box(
 ) -> tuple[VolumeBox, dict]:
     """The voxel box from the data, floor-frame metres.
 
-    The box is the camera positions' extent plus ``margin``, cut to the ``percentile`` …
+    The box is the camera positions' extent plus ``margin`` (use the depth range that is
+    fused: nothing farther can be meshed), cut to the ``percentile`` …
     ``100 − percentile`` range of the (opaque) Gaussian centres plus ``pad`` (floaters far
     out do not grow it). The bottom is ``z_bottom`` (the floor is z = 0 by definition of
     the frame; the space just below lets the floor surface form). Corners snap to the voxel

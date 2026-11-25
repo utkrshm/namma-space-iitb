@@ -5,10 +5,15 @@ free space). Evidence layers per cell (arrays ``[iy, ix]``, row 0 = smallest y, 
 centre = ``origin_xy + (ix + ½, iy + ½) × cell``):
 
 - ``floor_seen``: up-facing triangles (normal z ≥ ``min_up``) with centroid height within
-  ``floor_band`` of z = 0 cover at least ``floor_share`` of the cell;
+  ``floor_band`` of the floor cover at least ``floor_share`` of the cell;
 - ``obstacle``: triangle area with centroid between ``obstacle_low`` and ``obstacle_high``
-  (any orientation) of at least ``obstacle_share`` × cell area;
+  above the floor (any orientation) of at least ``obstacle_share`` × cell area;
 - ``touched``: any triangle below ``obstacle_high`` in the column.
+
+The floor is z = 0 of the frame (``floor="frame"``, as `spacegen.navmap`) or a local
+floor height (``floor="local"``, `local_floor`): splat floors are not flat (New Home's
+rooms sit 1–21 cm above the frame's floor), and a floor 12 cm up would otherwise count as
+an obstacle.
 
 Area is credited to the cell holding the triangle's centroid (triangles are smaller than
 a cell at 2 cm voxels). Then `spacegen.navmap.grid_from_layers` applies the same rules as
@@ -47,6 +52,55 @@ def _cell_sum(xy, values, origin_xy, shape, cell) -> np.ndarray:
     return out.reshape(shape)
 
 
+def local_floor(
+    centre: np.ndarray,
+    area: np.ndarray,
+    unit: np.ndarray,
+    origin_xy,
+    shape,
+    cell: float,
+    min_up: float = 0.9,
+    lowest: float = -0.15,
+    highest: float = 0.30,
+    block: float = 0.5,
+    min_area: float = 0.02,
+) -> np.ndarray:
+    """Floor height (metres) per cell, ``shape``: the area-weighted median height of
+    up-facing faces between ``lowest`` and ``highest`` in ``block``-sized squares (at
+    least ``min_area`` m² of them), filled from the nearest square that has one, then a
+    3 × 3 median over squares (rugs and low boxes are outvoted). 0 where nothing is known."""
+    from scipy import ndimage
+
+    candidate = (unit[:, 2] >= min_up) & (centre[:, 2] >= lowest) & (centre[:, 2] <= highest)
+    xy, z, w = centre[candidate, :2], centre[candidate, 2], area[candidate]
+    per = max(1, round(block / cell))
+    by, bx = -(-shape[0] // per), -(-shape[1] // per)
+    ix = np.floor((xy[:, 0] - origin_xy[0]) / (cell * per)).astype(int)
+    iy = np.floor((xy[:, 1] - origin_xy[1]) / (cell * per)).astype(int)
+    ok = (ix >= 0) & (ix < bx) & (iy >= 0) & (iy < by)
+    key = iy[ok] * bx + ix[ok]
+    order = np.lexsort((z[ok], key))
+    key, zs, ws = key[order], z[ok][order], w[ok][order]
+
+    heights = np.full(by * bx, np.nan)
+    starts = np.flatnonzero(np.r_[True, key[1:] != key[:-1]]) if len(key) else np.zeros(0, int)
+    ends = np.r_[starts[1:], len(key)]
+    for a, b in zip(starts, ends, strict=True):
+        weights = ws[a:b]
+        if weights.sum() < min_area:
+            continue
+        cumulative = np.cumsum(weights)
+        heights[key[a]] = zs[a:b][np.searchsorted(cumulative, cumulative[-1] / 2)]
+    heights = heights.reshape(by, bx)
+
+    known = np.isfinite(heights)
+    if not known.any():
+        return np.zeros(shape)
+    _, (ny_, nx_) = ndimage.distance_transform_edt(~known, return_indices=True)
+    heights = ndimage.median_filter(heights[ny_, nx_], size=3, mode="nearest")
+    return np.repeat(np.repeat(heights, per, 0), per, 1)[: shape[0], : shape[1]]
+
+
 def mesh_evidence(
     vertices: np.ndarray,
     faces: np.ndarray,
@@ -60,14 +114,26 @@ def mesh_evidence(
     obstacle_high: float = 1.80,
     floor_share: float = 0.2,
     obstacle_share: float = 0.25,
+    floor: str = "local",
 ) -> dict[str, np.ndarray]:
-    """``floor_seen``, ``obstacle``, ``touched`` (bool) and ``floor_area``/``obstacle_area``
-    (m² per cell) on the given lattice; see the module docstring."""
+    """``floor_seen``, ``obstacle``, ``touched`` (bool), ``floor_area``/``obstacle_area``
+    (m² per cell) and ``floor_height`` (metres) on the given lattice; see the module
+    docstring."""
     centre, area, unit = face_geometry(vertices, faces, normals)
-    floor = (unit[:, 2] >= min_up) & (np.abs(centre[:, 2]) <= floor_band)
-    raised = (centre[:, 2] >= obstacle_low) & (centre[:, 2] <= obstacle_high)
-    below = centre[:, 2] <= obstacle_high
-    floor_area = _cell_sum(centre[floor, :2], area[floor], origin_xy, shape, cell)
+    if floor == "local":
+        floor_height = local_floor(centre, area, unit, origin_xy, shape, cell, min_up)
+    elif floor == "frame":
+        floor_height = np.zeros(shape)
+    else:
+        raise ValueError(f"floor must be 'local' or 'frame', not {floor!r}")
+    ix = np.clip(np.floor((centre[:, 0] - origin_xy[0]) / cell).astype(int), 0, shape[1] - 1)
+    iy = np.clip(np.floor((centre[:, 1] - origin_xy[1]) / cell).astype(int), 0, shape[0] - 1)
+    height = centre[:, 2] - floor_height[iy, ix]
+
+    floor_faces = (unit[:, 2] >= min_up) & (np.abs(height) <= floor_band)
+    raised = (height >= obstacle_low) & (height <= obstacle_high)
+    below = height <= obstacle_high
+    floor_area = _cell_sum(centre[floor_faces, :2], area[floor_faces], origin_xy, shape, cell)
     obstacle_area = _cell_sum(centre[raised, :2], area[raised], origin_xy, shape, cell)
     any_area = _cell_sum(centre[below, :2], area[below], origin_xy, shape, cell)
     return {
@@ -76,6 +142,7 @@ def mesh_evidence(
         "touched": any_area > 0,
         "floor_area": floor_area,
         "obstacle_area": obstacle_area,
+        "floor_height": floor_height,
     }
 
 
@@ -88,12 +155,15 @@ def mesh_navgrid(
     config: NavmapConfig | None = None,
     anchor_xy=(0.0, 0.0),
     min_up: float = 0.9,
+    floor: str = "local",
 ) -> NavGrid:
     """A `NavGrid` from the mesh: evidence by `mesh_evidence`, then the nav-grid rules.
 
     ``path_xy`` is the camera path (floor metres, capture order); ``transform`` a
     `spacegen.mesh.volume.FloorTransform`; ``anchor_xy`` puts the cells on another grid's
-    lattice (its ``origin_xy``) so the two compare cell by cell.
+    lattice (its ``origin_xy``) so the two compare cell by cell; ``floor`` is "local" or
+    "frame" (see the module docstring). ``layers["floor_height"]`` is not saved by
+    `save_navgrid`'s codes but is kept in ``grid.npz`` as centimetres (int16).
     """
     cfg = config or NavmapConfig()
     cell = cfg.cell
@@ -110,6 +180,7 @@ def mesh_navgrid(
         min_up=min_up,
         obstacle_low=cfg.obstacle_low,
         obstacle_high=cfg.obstacle_high,
+        floor=floor,
     )
     grid = grid_from_layers(
         evidence["floor_seen"],
@@ -123,7 +194,17 @@ def mesh_navgrid(
         transform.mpu,
         cfg,
     )
+    grid.layers["floor_height_cm"] = np.round(evidence["floor_height"] * 100).astype(np.int16)
+    seen = evidence["floor_seen"]
     grid.stats["source"] = "mesh"
+    grid.stats["floor_rule"] = floor
+    if seen.any():
+        heights = evidence["floor_height"][seen]
+        grid.stats["floor_height_m"] = {
+            "median": round(float(np.median(heights)), 3),
+            "p05": round(float(np.percentile(heights, 5)), 3),
+            "p95": round(float(np.percentile(heights, 95)), 3),
+        }
     grid.stats["floor_seen_area_m2"] = round(float(evidence["floor_seen"].sum() * cell * cell), 2)
     return grid
 

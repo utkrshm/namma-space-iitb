@@ -1,7 +1,7 @@
 """Splat → triangle mesh → walkable surface, with geometric checks (`spacegen.mesh`).
 
     python scripts/splat_mesh.py RUN [--splat DIR] [--frame scene_frame.json] [--out DIR]
-        [--nav REF_NAV_DIR] [--voxel 0.02] [--trunc 0.06] [--margin 2.5] [--long-side 480]
+        [--nav REF_NAV_DIR] [--voxel 0.02] [--trunc 0.06] [--margin M] [--long-side 480]
         [--web-faces 200000] [--mesh EXISTING.ply] [--device cuda:0]
 
 1. Every camera of ``cameras.json`` is rendered (depth, RGB) at ``--long-side`` pixels.
@@ -11,8 +11,9 @@
 3. Checks: held-out cameras' mesh depth (z-buffer) against the splat's depth, floor and
    ceiling, wall layers (plane fits in strips).
 4. ``mesh.glb`` and a vertex-clustered ``mesh_web.glb`` (about ``--web-faces`` faces).
-5. A nav grid from the mesh (``nav/``, the `spacegen.navmap` format) on the lattice of the
-   reference grid ``--nav`` (default ``RUN/nav``), its IoU against it and an overlay.
+5. A nav grid from the mesh (``nav/``, the `spacegen.navmap` format, heights above the
+   local floor, `spacegen.mesh.navsurface`) on the lattice of the reference grid ``--nav``
+   (default ``RUN/nav``), its IoU against it (also for the frame's z = 0 floor) and overlays.
 
 With ``--mesh`` an existing mesh is checked (steps 3 and 5) instead of building one.
 
@@ -132,7 +133,9 @@ def main() -> None:
     parser.add_argument("--mesh", type=Path, help="check this mesh instead of building one")
     parser.add_argument("--voxel", type=float, default=0.02, help="metres")
     parser.add_argument("--trunc", type=float, default=0.06, help="metres")
-    parser.add_argument("--margin", type=float, default=2.5, help="metres around the cameras")
+    parser.add_argument(
+        "--margin", type=float, help="metres around the cameras (default: --max-range)"
+    )
     parser.add_argument("--max-range", type=float, default=6.0, help="metres of depth used")
     parser.add_argument("--long-side", type=int, default=480)
     parser.add_argument("--min-faces", type=int, default=1000, help="smallest component kept")
@@ -180,8 +183,10 @@ def main() -> None:
 
     if args.mesh is None:
         camera_xyz = transform.to_floor(np.array([c.centre for c in cameras]))
+        # Depth beyond --max-range is not fused, so nothing farther can be meshed.
+        margin = args.max_range if args.margin is None else args.margin
         box, box_info = volume_box(
-            camera_xyz, opaque_gaussians(model, transform), args.voxel, args.margin
+            camera_xyz, opaque_gaussians(model, transform), args.voxel, margin
         )
         del model
         torch.cuda.empty_cache()
@@ -275,11 +280,22 @@ def main() -> None:
         )
         grid.path_breaks = reference.path_breaks
         save_navgrid(grid, out)
+        frame_floor = mesh_navgrid(
+            vertices,
+            faces,
+            normals,
+            reference.camera_path_xy,
+            transform,
+            anchor_xy=reference.origin_xy,
+            floor="frame",
+        )
         summary["nav"] = {
             "reference": str(reference_dir),
             "mesh_grid": {"origin_xy": grid.origin_xy, "shape_yx": list(grid.shape), **grid.stats},
             "reference_stats": reference.stats,
             "comparison": compare_grids(reference, grid),
+            "comparison_frame_floor": compare_grids(reference, frame_floor),
+            "frame_floor_walkable_area_m2": frame_floor.stats["walkable_area_m2"],
         }
         cv2.imwrite(str(out / "nav_overlay.png"), overlay_picture(reference, grid))
         cv2.imwrite(str(out / "floor_overlay.png"), overlay_picture(reference, grid, "floor_seen"))

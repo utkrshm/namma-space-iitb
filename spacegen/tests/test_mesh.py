@@ -279,3 +279,20 @@ def test_mesh_navgrid_blocks_a_box_and_matches_itself():
     assert not grid.walkable[grid.cell_of((2.0, 2.0))]
     same = compare_grids(grid, grid)
     assert same["walkable"]["iou"] == 1.0 and same["walkable"]["mesh_only_m2"] == 0.0
+
+
+def test_local_floor_follows_a_raised_room():
+    low_v, low_f, low_n = plane_mesh(2.0, 2.0, 0.025)
+    high_v, high_f, high_n = plane_mesh(2.0, 2.0, 0.025, z=0.12)
+    high_v[:, 0] += 2.0  # a second room, its floor 12 cm higher, to the east
+    vertices = np.concatenate((low_v, high_v))
+    faces = np.concatenate((low_f, high_f + len(low_v)))
+    normals = np.concatenate((low_n, high_n))
+
+    local = mesh_evidence(vertices, faces, normals, (0.0, 0.0), (40, 80), 0.05, floor="local")
+    frame = mesh_evidence(vertices, faces, normals, (0.0, 0.0), (40, 80), 0.05, floor="frame")
+
+    assert local["floor_seen"][5:35, 5:75].all() and not local["obstacle"].any()
+    assert local["floor_height"][20, 60] == pytest.approx(0.12, abs=0.005)
+    assert local["floor_height"][20, 20] == pytest.approx(0.0, abs=0.005)
+    assert frame["obstacle"][5:35, 45:75].all()  # against z = 0 the raised floor blocks
