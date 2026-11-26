@@ -14,6 +14,52 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 26-11-26 22:15:07 IST — WP6: room names from photos (Qwen3.5-4B, 4-bit, per-image vote)
+
+- **Status:** adopted (user's choice on 26-11-26 after a model comparison); implemented in
+  `spacegen/src/spacegen/room_names.py` on `r2/integ`.
+- **Decision:**
+  - The `pois` step names each room from photos; the object rule (`pois_rooms.name_rooms`) stays
+    as an alias and as the fallback when the model cannot load; manual names still win.
+  - Frame → room: every SfM point a frame sees is dropped onto the floor plan, and the frame
+    belongs to the room most of its points land in (what it looks at, not where it stands); a
+    9-frame majority filter in capture order, then runs under 6 frames join their neighbours.
+  - Six frames spread over each room go one by one to Qwen3.5-4B (4-bit NF4, thinking off), which
+    lists the decisive objects and picks one zone from fixed definitions (`ZONE_RULES`).
+  - A vote in code names the room: a bedroom or bathroom seen in at least 2 images and 20% of
+    them wins; a corridor needs more than half the images; otherwise the most common room zone,
+    with other zones in at least 2 images and 25% of them making an open-plan label
+    ("living room + dining room"). Confidence is the winner's share of all images (≥ 60% high,
+    ≥ 35% medium, else or on a tie low).
+  - The doorway frames before and after each room are asked for a door sign; a sign is stored as
+    `sign` and an alias, never as the label.
+  - It runs after splat training, while the splat is converted to a mesh: it needs only the
+    camera solve, the depth maps (navigation grid) and the frames, and ~4 GB of GPU memory.
+- **Rationale and trade-offs:**
+  - Compared on new_home (6 rooms) and Coorg (4 rooms) against the frames each room was given:
+    LFM3-VL-2B, Qwen3.5-4B bf16 and 4-bit, Gemma 4 E4B 4-bit, each on an open-ended task, a
+    single prompt and the per-image vote. Scores over both houses and all three tasks (1 per right
+    room, ½ per close one, out of 30): Qwen3.5-4B 4-bit 24.5, LFM3 20.5, Gemma 20.5. Qwen bf16
+    gave the same vote answers as 4-bit at three times the memory. Gemma needed ~9.4 GB in 4-bit.
+  - The first vote rule let one bed or hob image overrule the rest; the rule above fixed both
+    such errors on new_home without changing a right answer.
+  - Remaining error: Coorg's small passage between living and dining room comes out as
+    "entrance" or "dining room" for every model. The room split, not the naming, is at fault
+    (doorway splitting needs work: lintel heights, door detections, a split threshold relative
+    to the neighbouring rooms instead of `room_peak_height`).
+  - Costs: a 9 GB download (`Qwen/Qwen3.5-4B`), about 5 minutes per capture without the
+    `flash-linear-attention` and `causal-conv1d` kernels, dependencies `bitsandbytes` and
+    `accelerate` (pyproject extra `rooms`).
+- **Affected components:** `room_names.py` (new), `pois.build_pois` (`room_namer`),
+  `pois.build_run`, `PoiConfig.room_names*`, `scripts/pois.py --room-names`, pyproject extra
+  `rooms`, `tests/test_room_names.py`, ARCHITECTURE pois section.
+- **Implementation steps:** (1) move the experiment's frame assignment, prompts and vote into
+  `room_names.py` unchanged (prompt text and vote checked equal); (2) call it from `build_pois`
+  between the object rule and the manual edits; (3) tests: vote rule, frame assignment on the
+  synthetic two-room scene, the real model on real new_home frames; (4) run `scripts/pois.py` on
+  new_home and keep its outputs; (5) delete the experiment folders and the unused weights.
+- **Completion criteria:** tests pass; new_home's `pois/pois.json` rooms carry photo names.
+
 ## 13-11-26 18:58:00 IST — Viewer kit: POIs, search and routes as a drop-in module for the web viewer
 
 - **Status:** adopted on `r2/viewer-kit` (from `r2/integ`).

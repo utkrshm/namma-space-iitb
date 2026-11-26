@@ -2,9 +2,22 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `04-11-26 05:06:30 IST`
+**Last updated:** `26-11-26 22:45:00 IST`
 
 ## Current Focus
+
+**Room names from photos (26-11-26 22:45 IST, branch `r2/integ`):** the `pois` step names rooms
+with Qwen3.5-4B (4-bit) per frame and a vote in code (`spacegen/src/spacegen/room_names.py`;
+decision and model comparison in [PLANS.md](PLANS.md) 26-11-26 22:15). Runs after splat
+training, next to the splat → mesh conversion (~4 GB GPU, 7.5 min on new_home including the
+ADE20K segmentation). new_home, the kept output (`outputs/spacegen/round2/new_home/{nav,pois}/`,
+`nav_demo.html`): 6 rooms, all named from photos: living room + dining room (the open hub),
+bedroom, living room 1, dressing room (low confidence), kitchen, living room 2; 48 POIs, 45
+routable. Tests: `tests/test_room_names.py` (7, incl. the real model on new_home frames) and
+`test_pois.py` + `test_navmap.py` (29) pass. Known gap: rooms are only as good as the room split;
+Coorg's small passage between living and dining room is not split off (doorway splitting, see
+the PLANS entry), and Coorg needed `room_peak_height` 0.10 to split at all.
+Setup: `uv sync --extra rooms` (bitsandbytes, accelerate); weights `Qwen/Qwen3.5-4B` (9 GB).
 
 **Viewer kit (13-11-26 19:00 IST, branch `r2/viewer-kit`):** `spacegen/viewer_kit/` gives the
 web viewer search, picking, routes, a guided walk and collision (`navkit.js`, three.js helpers, demo page)

@@ -27,6 +27,11 @@ fill = [
     "diffusers>=0.35",
     "accelerate>=1.0",
 ]
+# Room names from photos (`spacegen.room_names`): 4-bit model weights.
+rooms = [
+    "bitsandbytes>=0.50.2",
+    "accelerate>=1.16.0",
+]
 
 [project.scripts]
 spacegen = "spacegen.cli:main"

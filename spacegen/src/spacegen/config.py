@@ -453,6 +453,13 @@ class PoiConfig:
     room_reach: float = 0.8  # floor beyond the walkable area that still belongs to a room
     room_close: float = 0.6  # notches narrower than this (unseen floor under a bed) are filled
     route_ceiling: float = 120.0  # routes longer than this (m) are reported as not found
+    # Room names (`spacegen.room_names`): "photos" = a vision-language model labels frames of each
+    # room and a vote names it (object names stay as aliases and as the fallback); "objects" = the
+    # object rule of `pois_rooms.name_rooms` only.
+    room_names: str = "photos"
+    room_names_model: str = "Qwen/Qwen3.5-4B"
+    room_names_4bit: bool = True  # NF4 via bitsandbytes (extra "rooms"); same names, ~3.7 GB
+    room_names_frames: int = 6  # frames per room, spread over its frames in capture order
 
 
 @dataclass(frozen=True)

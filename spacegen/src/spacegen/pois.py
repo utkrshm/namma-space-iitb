@@ -32,6 +32,11 @@ nearest POI of the class within 0.75 m of the position in the id.
 tried first. Reachability is checked with `navmap.route` from the first camera position;
 ``route_from_start`` stores the answer and the length.
 
+**Room names.** First from the objects inside (`pois_rooms.name_rooms`), then, with
+``PoiConfig.room_names`` "photos" (default), from frames of each room labelled by a
+vision-language model and voted in code (`spacegen.room_names`; object names become aliases);
+manual room names win over both.
+
 **Manual layer** (``pois_manual.json``, merged on every run; ids are never changed by it)::
 
     {"version": 1,
@@ -871,9 +876,12 @@ def _view_record(grid, poi, standing, eye_z, cam_centres):
 def build_pois(
     cameras, depth_of, labels_of, grid: NavGrid, cfg: PoiConfig | None = None,
     openings=(), manual=None, indices=None, names=None, frame_stems=None, log=print,
+    room_namer=None,
 ):  # fmt: skip
     """The POI contract (a dict, see the module docstring) of one capture.
 
+    ``room_namer(grid, room_map)`` (or None) renames the rooms after the object rule and before
+    the manual edits, and returns statistics (`spacegen.room_names.photo_room_namer`).
     ``manual`` is a `load_manual` dict (or None). ``frame_stems`` default to the camera names
     without extension. Pure computation: no files are read or written, except through the
     callables.
@@ -911,6 +919,7 @@ def build_pois(
     for p, number in zip(pois, numbers, strict=True):
         p["room"] = rooms[number - 1]["id"] if number else None
     name_rooms(rooms, pois)
+    room_names = room_namer(grid, room_map) if room_namer is not None else None
     unmatched += apply_manual_rooms(rooms, manual, grid, room_map)
 
     for p in pois:
@@ -954,6 +963,7 @@ def build_pois(
             "rooms": len(rooms),
             "pois_with_standing_point": len(reach),
             "pois_routable": sum(p["route_from_start"]["found"] for p in pois),
+            "room_names": room_names,
             "runtime_s": round(time.time() - t0, 1),
         }
     )
@@ -1002,6 +1012,7 @@ def build_run(
     from .navmap import build_run as build_nav
     from .navmap import load_depth, load_navgrid, load_openings
     from .pois_export import write_outputs
+    from .room_names import photo_room_namer
     from .sfm import load_solution
 
     config = config or PoiConfig()
@@ -1040,7 +1051,7 @@ def build_run(
     contract, room_map = build_pois(
         cameras, depth_of, lambda i: read_labels(seg_dir, stems[i]), grid, config,
         load_openings(depth_dir), load_manual(manual_path or out / "pois_manual.json"),
-        indices, None, stems, log,
+        indices, None, stems, log, photo_room_namer(solution, config, device, log),
     )  # fmt: skip
     contract["provenance"]["run"] = str(run)
     contract["provenance"]["navgrid"] = str(nav)

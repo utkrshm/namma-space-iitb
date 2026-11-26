@@ -13,6 +13,9 @@ video / images
    ▼
    │ splat       splat/{scene.ply, cameras.json, metrics.json, checkpoint.pt}
    │             blocks/<k>/ + blocks/merged.ply         (large captures only)
+   ├──────────► navmap + pois   nav/, pois/{pois.json, ...}   (scripts/navmap.py, scripts/pois.py;
+   │                            rooms named from photos, room_names.py; runs after training,
+   │                            next to the splat → mesh conversion, ~4 GB GPU)
    ▼
    │ audit       audit/{audit.json, sheet.jpg, timeline.png}
    ▼
@@ -75,7 +78,7 @@ These are also in `spacegen/contracts.py`.
 | fill | `fill.py`, `support.py`, `scene_frame.py` | `splat/`, `sfm/` | `fill/scene.ply` adds `filled` (u1) and `support_0/1` (u32) properties. `fill.json` gives probes, hole shares before and after, generated share, and held-out scores after filling. |
 | tour | `tour.py` | `fill/` or `splat/`, `scene_frame.json` | `tour.mp4` (H.264 yuv420p, `tour.width` × `tour.height`) and `tour.json` (sections; per section, the mean shares of unrendered (alpha < 0.5), unmeasured and near-camera pixels). Look-arounds sweep only the yaw range filmed by capture cameras within `tour.look_radius` of the standing point, at their median tilt; every 5° view is checked first (`tour.max_unmeasured`, `tour.max_unrendered`, and a median depth of at least `tour.min_view_depth` camera heights, so no close-up of a wall or shelf) and only the longest passing arc is shown; up to `tour.look_candidates` standing points (≥ 0.25 camera heights apart) are tried, else the area is skipped (`skipped` in `tour.json` lists each candidate's passing sweep and median shares). The overview (and the demo's build-up) is framed on what the cutaway keeps (`framing_distance`: 98% of its opaque Gaussians inside the frame from every orbit angle). The walkthrough (and the demo's highlight clips) follow `WalkPath`: walking pace, slowed to `max_turn_deg_per_s` where the capture turned on the spot, tilt at most 35° down, without a start or end looking more than 45° down. The walkthrough also leaves out a close-up at either end (`walk_span`: views nearer than `min_view_depth` or more than `walk_end_max_unmeasured` unmeasured, within the first and last quarter; `start_seconds`/`end_seconds` in `tour.json`). The overview keeps what lies under the floor (a glossy floor is half-transparent over a mirrored room). Look-arounds, the walkthrough and the demo's clips render with the capture's own exposure near each view (`exposure.CaptureExposure`): the training colour maps from `splat/checkpoint.pt`, blended by camera distance (`exposure_radius`, camera heights) and direction (`exposure_cone_deg`), smoothed over 0.25 s, and the identity map far from every capture camera. |
 | demo | `demo.py` | as tour | `demo.mp4`: a top-down build-up in which each Gaussian appears at the first capture camera that sees it, with the path and current frustum drawn, then the highlight clips with the best min-over-clip score over 7 moments (sharpness × rendered⁴ × measured²). Generated Gaussians are left out of the build-up. `demo.turns` adds 360° turns for a filled model. `demo.json` lists the clips (`start_seconds` along the `WalkPath`) and scores. |
-| pois | `pois.py`, `pois_rooms.py`, `pois_search.py`, `pois_export.py` | run folder (`sfm/`, `frames/`, `depth/`), `nav/` grid, optional `pois_manual.json` | `<out>/pois/pois.json` (contract below), `rooms.png`, `thumbs/<id>.jpg`, `search_demo.json`, `seg/` (label cache) and `<out>/nav_demo.html`. |
+| pois | `pois.py`, `pois_rooms.py`, `room_names.py`, `pois_search.py`, `pois_export.py` | run folder (`sfm/` with undistorted frames, `frames/`, `depth/`), `nav/` grid, optional `pois_manual.json`; runs after splat training, alongside the splat → mesh conversion (never reads the splat) | `<out>/pois/pois.json` (contract below), `rooms.png`, `thumbs/<id>.jpg`, `search_demo.json`, `seg/` (label cache) and `<out>/nav_demo.html`. GPU: the ADE20K segmenter, then Qwen3.5-4B in 4-bit for room names (~4 GB; extra `rooms`). |
 
 ## Points of interest, rooms and search (`pois`)
 
@@ -95,7 +98,8 @@ coordinates are given next to it for the splat viewer.
   `view` {position, look_at in metres and world units}, `best_frame` {stem, index, bbox_norm},
   `thumbnail`, `room`, `route_from_start` {found, length_m}), `rooms[]` (`id`, `label`,
   `aliases`, `confidence`, `polygon_m`, `area_m2`, `centre_m`, `standing_point`,
-  `route_from_start`, `pois`), `search.docs[]` (tokenised documents for `pois_search`),
+  `route_from_start`, `pois`; with photo names also `category`, `confidence_level`, `sign`,
+  `names_from`, `photo_evidence`), `search.docs[]` (tokenised documents for `pois_search`),
   `manual.unmatched`, `stats`, `provenance`.
 - **Standing point:** a walkable cell 0.5–2.5 m from the object with a clear line to it; the
   cameras that saw it come first. Reachability is verified with `navmap.route` from the first
@@ -103,8 +107,19 @@ coordinates are given next to it for the splat viewer.
 - **Rooms:** watershed on the width of the walkable area, merged where the pass between two
   basins is not narrower than the rooms it joins by `room_peak_height`; doorway planes of
   `reflectors.json` are cut when present. A click resolves to the room whose polygon holds it.
-  Names come from contents (bedroom, kitchen, living room, bathroom, dining area, study,
-  corridor, else "room N"); venue names ("Meeting Room A") come from `pois_manual.json`.
+- **Room names** (`room_names.py`, `PoiConfig.room_names` = "photos"): frames go to the room
+  their SfM points land in (9-frame majority in capture order, runs under 6 frames join their
+  neighbours); 6 frames spread over each room go one at a time to Qwen3.5-4B (4-bit NF4, thinking
+  off), which picks one zone from fixed definitions (`ZONE_RULES`); `room_names.vote` names the
+  room (a bed or toilet in ≥ 2 images and ≥ 20% wins; a corridor needs most images; else the
+  commonest room zone, with zones in ≥ 2 images and ≥ 25% giving an open-plan label such as
+  "living room + dining room"; confidence from the winner's share of all images). The doorway
+  frames are asked for a door sign (`sign`, an alias only). Rooms also get `category`,
+  `confidence_level`, `names_from` ("photos" | "objects") and `photo_evidence` (frames, zones,
+  objects, counts). The object rule (bedroom, kitchen, living room, bathroom, dining area, study,
+  corridor, else "room N") names rooms without frames, is kept as an alias, and is the fallback
+  when the model cannot load (`stats.room_names.model_error`); "objects" uses only it. Venue
+  names ("Meeting Room A") come from `pois_manual.json` and win over both.
 - **Search:** `pois_search.search(index, query, k)`; the rules are in its docstring and are
   repeated in `nav_demo.html`; a test runs both on the same queries under Node.
 - **Ids** are the class plus the centre on a 0.5 m grid, so manual edits survive re-runs.
