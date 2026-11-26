@@ -3,9 +3,10 @@
 Input: a `navmap.NavGrid` (floor frame: x, y metres, z up; arrays ``[iy, ix]``, y up) and,
 when present, opening planes of kind "doorway" (`navmap.load_openings`, world units).
 Output: `RoomMap` with an integer ``labels`` raster on the grid (0 = no room, k = room k) and
-one dict per room (``id``, ``centre_m``, ``elongation``; after `finish_rooms` ``polygon_m``,
-``area_m2``, ``bbox_m``; after `name_rooms` ``label``, ``confidence``, ``aliases``). Cells
-under POI footprints are added with `paint_footprints` before `finish_rooms`.
+one dict per room (``id``, ``label``, ``centre_m``, ``elongation``; after `finish_rooms`
+``polygon_m``, ``area_m2``, ``bbox_m``). Cells under POI footprints are added with
+`paint_footprints` before `finish_rooms`. `find_doorways` lists the doorway between each pair
+of touching rooms; `room_images` picks camera frames taken inside each room.
 
 Method (watershed on the width of free space):
 
@@ -24,10 +25,9 @@ Method (watershed on the width of free space):
    on a sofa or bed resolves to its room; polygons are the outer contour of
    each label (simplified to ~5 cm).
 
-Naming (`name_rooms`) uses the POIs inside: bathroom (toilet, bathtub, shower), kitchen
-(refrigerator, stove, oven, microwave, dishwasher, or sink with a counter), bedroom (bed),
-living room (sofa), dining area (a "dining table": long, with chairs around it), study (desk or
-computer), corridor (no content, long and narrow), else "room N".
+Names: rooms are not named from their contents. They get generic ids "Room A", "Room B", ...
+in order of area, largest first (cells of the final label raster; ties by x then y of the
+centre), so a viewer can offer a list and the user names the rooms. ``label`` equals ``id``.
 """
 
 from __future__ import annotations
@@ -245,15 +245,24 @@ def split_rooms(grid: NavGrid, cfg: PoiConfig | None = None, doorways=()) -> Roo
                 "short_side_m": round(float(short_side), 2),
             }
         )
-    # Stable ids: the room's centre on a 1 m grid; numbers in reading order (x, then y).
-    taken: set[str] = set()
-    for room in sorted(rooms, key=lambda r: (r["centre_m"][0], r["centre_m"][1])):
-        qx, qy = (round(v) for v in room["centre_m"])
-        rid = f"room-x{qx:+d}y{qy:+d}"
-        while rid in taken:
-            rid += "b"
-        taken.add(rid)
-        room["id"] = rid
+    # Generic ids by area, largest first; the raster is renumbered so room k is rooms[k - 1].
+    order = sorted(
+        range(len(rooms)),
+        key=lambda i: (
+            -int((labels == i + 1).sum()),
+            rooms[i]["centre_m"][0],
+            rooms[i]["centre_m"][1],
+        ),
+    )
+    lookup = np.zeros(len(rooms) + 1, np.int16)
+    for new, old in enumerate(order, start=1):
+        lookup[old + 1] = new
+    labels = lookup[labels]
+    rooms = [rooms[old] for old in order]
+    for number, room in enumerate(rooms, start=1):
+        room["n"] = number
+        room["id"] = room["label"] = room_name(number - 1)
+        room["aliases"], room["confidence"] = [], 1.0
     return RoomMap(labels, rooms)
 
 
@@ -284,56 +293,121 @@ def finish_rooms(grid: NavGrid, room_map: RoomMap) -> None:
         ]
 
 
-def _name_from_contents(classes: list[str], room: dict) -> tuple[str | None, float]:
-    """``(name, confidence)`` from the classes inside and the room's shape, or (None, 0)."""
-    have = set(classes)
-    if have & {"toilet", "bathtub", "shower"}:
-        return "bathroom", 0.8
-    if have & {"refrigerator", "stove", "oven", "microwave", "dishwasher"}:
-        return "kitchen", 0.8
-    if "sink" in have and have & {"counter", "countertop", "kitchen island"}:
-        return "kitchen", 0.6
-    if "bed" in have:
-        return "bedroom", 0.8
-    if "sofa" in have:
-        return "living room", 0.8 if "television receiver" in have else 0.6
-    if "dining table" in have:
-        return "dining area", 0.5
-    if have & {"desk", "computer"}:
-        return "study", 0.5
-    if room["elongation"] >= 3.0 and room["short_side_m"] <= 1.8:
-        return "corridor", 0.4
-    return None, 0.0
+def room_name(index: int) -> str:
+    """ "Room A" for 0, "Room B" for 1, ... "Room Z", then "Room AA", "Room AB", ..."""
+    letters = ""
+    n = index + 1
+    while n:
+        n, rest = divmod(n - 1, 26)
+        letters = chr(ord("A") + rest) + letters
+    return f"Room {letters}"
 
 
-def name_rooms(rooms: list[dict], pois: list[dict]) -> None:
-    """Set ``label``, ``confidence``, ``aliases``, ``contents`` of each room, in place.
+def find_doorways(grid: NavGrid, room_map: RoomMap, openings=(), snap_m: float = 0.6) -> list[dict]:
+    """The doorway between each pair of touching rooms.
 
-    ``pois`` carry ``class`` and ``room`` (room id). Rooms of the same name are numbered in
-    reading order; rooms with no content are "room 1", "room 2", ...
+    Two walkable cells (8-neighbours) with different room labels lie on the boundary between
+    the watershed basins, which is where the free width is smallest. Boundary cells of one
+    pair that touch each other form one doorway (two separate groups: two doorways).
+
+    Each doorway: ``id`` ("door-A-B", "-2" for a second one), ``rooms`` (two room ids),
+    ``centre_m`` ([x, y, 0], floor frame, metres, z up), ``width_m`` (extent of the boundary
+    cells along their principal axis plus one cell), ``source``. ``openings`` are the opening
+    planes (`navmap.load_openings`); when one of kind "doorway" has its floor footprint within
+    ``snap_m`` of the boundary centre, that plane's footprint centre and length replace the
+    boundary values (``source`` "reflector"), since it was measured, not inferred.
     """
-    ordered = sorted(rooms, key=lambda r: (r["centre_m"][0], r["centre_m"][1]))
-    names = {}
-    for room in ordered:
-        inside = [p for p in pois if p.get("room") == room["id"]]
-        classes = [p["class"] for p in inside if p.get("class")]
-        classes += [p["label"] for p in inside if p["label"] == "dining table"]
-        room["contents"] = sorted(set(classes))
-        names[room["id"]] = _name_from_contents(classes, room)
-    totals: dict[str, int] = {}
-    for name, _ in names.values():
-        if name:
-            totals[name] = totals.get(name, 0) + 1
+    labels = room_map.labels
+    walk = grid.walkable
+    by_pair: dict[tuple[int, int], np.ndarray] = {}
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        h, w = labels.shape
+        ya, yb = (slice(0, h - dy), slice(dy, h))
+        xa, xb = (slice(0, w - dx), slice(dx, w)) if dx >= 0 else (slice(-dx, w), slice(0, w + dx))
+        la, lb = labels[ya, xa], labels[yb, xb]
+        both = walk[ya, xa] & walk[yb, xb] & (la > 0) & (lb > 0) & (la != lb)
+        for iy, ix in zip(*np.nonzero(both), strict=True):
+            a, b = int(la[iy, ix]), int(lb[iy, ix])
+            key = (min(a, b), max(a, b))
+            mask = by_pair.setdefault(key, np.zeros(labels.shape, bool))
+            mask[iy + ya.start, ix + xa.start] = True
+            mask[iy + yb.start, ix + xb.start] = True
+
+    planes = []
+    for plane in (o for o in openings if o["kind"] == "doorway"):
+        n = np.asarray(plane["plane"][:3], float)
+        base = -float(plane["plane"][3]) * n / (n @ n)
+        a0, a1 = (np.asarray(a, float) for a in plane["axes"])
+        b = plane["bounds"]
+        corners = [base + u * a0 + v * a1 for u in b[:2] for v in b[2:]]
+        xy = grid.to_floor(np.array(corners))[:, :2]
+        if 0.5 <= np.ptp(xy, axis=0).max() <= 2.5:
+            planes.append(xy)
+
+    out = []
+    for (a, b), mask in sorted(by_pair.items()):
+        pieces, count = ndimage.label(mask, structure=np.ones((3, 3)))
+        for piece in range(1, count + 1):
+            ys, xs = np.nonzero(pieces == piece)
+            xy = np.column_stack(
+                (
+                    grid.origin_xy[0] + (xs + 0.5) * grid.cell,
+                    grid.origin_xy[1] + (ys + 0.5) * grid.cell,
+                )
+            )
+            centre = xy.mean(0)
+            axis = np.linalg.svd(xy - centre, full_matrices=False)[2][0]
+            width = float(np.ptp((xy - centre) @ axis)) + grid.cell
+            source = "watershed"
+            near = [p for p in planes if np.linalg.norm(p.mean(0) - centre) <= snap_m]
+            if near:
+                best = min(near, key=lambda p: np.linalg.norm(p.mean(0) - centre))
+                centre, width, source = best.mean(0), float(np.ptp(best, axis=0).max()), "reflector"
+            out.append(
+                {
+                    "rooms": [room_map.rooms[a - 1]["id"], room_map.rooms[b - 1]["id"]],
+                    "centre_m": [round(float(centre[0]), 3), round(float(centre[1]), 3), 0.0],
+                    "width_m": round(width, 2),
+                    "source": source,
+                }
+            )
     seen: dict[str, int] = {}
-    blank = 0
-    for room in ordered:
-        name, conf = names[room["id"]]
-        base = name
-        if name is None:
-            blank += 1
-            name, conf = f"room {blank}", 0.3
-        elif totals[name] > 1:
-            seen[name] = seen.get(name, 0) + 1
-            name = f"{name} {seen[name]}"
-        room["label"], room["confidence"] = name, conf
-        room["aliases"] = [base] if base and base != name else []
+    for door in out:
+        base = "door-" + "-".join(r.removeprefix("Room ") for r in door["rooms"])
+        seen[base] = seen.get(base, 0) + 1
+        door["id"] = base if seen[base] == 1 else f"{base}-{seen[base]}"
+    return out
+
+
+def room_images(rooms: list[dict], frames: list[dict], limit: int = 12) -> dict[str, list[dict]]:
+    """Frames taken inside each room, up to ``limit`` spread along the walk.
+
+    ``frames``: dicts with ``name``, ``centre_m`` (camera centre [x, y(, z)], floor metres)
+    and ``t_s``, in capture order. A frame belongs to the room whose ``polygon_m`` holds its
+    camera centre. Returns ``{room id: [{"frame", "t_s", "centre_m"}, ...]}`` in capture
+    order; when more than ``limit`` frames qualify, ``limit`` evenly spaced ones (by order)
+    are kept.
+    """
+    out: dict[str, list[dict]] = {}
+    for room in rooms:
+        contour = np.asarray(room["polygon_m"], np.float32).reshape(-1, 1, 2)
+        inside = [
+            f
+            for f in frames
+            if cv2.pointPolygonTest(
+                contour, (float(f["centre_m"][0]), float(f["centre_m"][1])), False
+            )
+            >= 0
+        ]
+        if len(inside) > limit:
+            pick = np.linspace(0, len(inside) - 1, limit).round().astype(int)
+            inside = [inside[i] for i in pick]
+        out[room["id"]] = [
+            {
+                "frame": f["name"],
+                "t_s": round(float(f["t_s"]), 2),
+                "centre_m": [round(float(v), 3) for v in f["centre_m"][:2]],
+            }
+            for f in inside
+        ]
+    return out

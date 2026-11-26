@@ -35,6 +35,10 @@ def main() -> None:
         action="store_true",
         help='with --viewer-meta: add {"nav": {"url": "nav_bundle.json"}} to that meta.json',
     )
+    parser.add_argument("--depth", type=Path, default=None, help="depth/ with reflectors.json")
+    parser.add_argument("--cameras", type=Path, default=None, help="splat cameras.json")
+    parser.add_argument("--frames", type=Path, default=None, help="frames.json (timestamps)")
+    parser.add_argument("--images", type=Path, default=None, help="frames/images for thumbnails")
     args = parser.parse_args()
 
     if args.add_to_meta and not args.viewer_meta:
@@ -49,6 +53,10 @@ def main() -> None:
         args.scene_frame,
         args.splat_ply,
         args.add_to_meta,
+        args.depth,
+        args.cameras,
+        args.frames,
+        args.images,
     )
     print(json.dumps(result))
 

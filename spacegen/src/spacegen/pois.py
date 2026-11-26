@@ -47,7 +47,9 @@ tried first. Reachability is checked with `navmap.route` from the first camera p
 through that frame's depth. Edits that match nothing are listed in ``manual.unmatched``.
 
 Output (`build_pois`): the dict written to ``<out>/pois/pois.json`` by `pois_export`:
-``pois``, ``rooms``, ``search`` (index for `pois_search`), ``frame`` and ``provenance``.
+``pois``, ``rooms`` (generic ids "Room A", ...; see `pois_rooms`), ``doorways`` (one per pair
+of touching rooms: ``id``, ``rooms``, ``centre_m``, ``width_m``), ``search`` (index for
+`pois_search`), ``frame`` and ``provenance``.
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ from scipy import ndimage
 
 from .config import PoiConfig
 from .navmap import NavGrid, _edge_mask, _plane_hits, route
-from .pois_rooms import RoomMap, finish_rooms, name_rooms, paint_footprints, split_rooms
+from .pois_rooms import RoomMap, find_doorways, finish_rooms, paint_footprints, split_rooms
 from .pois_search import build_index
 
 VERSION = 1
@@ -910,7 +912,7 @@ def build_pois(
     finish_rooms(grid, room_map)
     for p, number in zip(pois, numbers, strict=True):
         p["room"] = rooms[number - 1]["id"] if number else None
-    name_rooms(rooms, pois)
+    doorway_list = find_doorways(grid, room_map, openings)
     unmatched += apply_manual_rooms(rooms, manual, grid, room_map)
 
     for p in pois:
@@ -974,6 +976,7 @@ def build_pois(
         "start_xy_m": np.round(start, 3).tolist(),
         "pois": pois,
         "rooms": rooms,
+        "doorways": doorway_list,
         "search": {"docs": build_index(pois, rooms), "rules": "spacegen.pois_search docstring"},
         "manual": {"unmatched": unmatched},
         "stats": stats,

@@ -23,7 +23,16 @@ Output ``<out>/``: ``nav_bundle.json`` and ``thumbs/<poi id>.jpg``. Schema (``ve
   ``view`` {position_m, look_at_m} (floor frame, metres),
   ``thumbnail`` (path relative to the bundle) or null, ``route_from_start`` {found, length_m}.
 - ``rooms[]``: ``id``, ``label``, ``aliases``, ``confidence``, ``polygon_m``, ``area_m2``,
-  ``centre_m``, ``standing_point``, ``route_from_start``, ``pois`` (ids).
+  ``centre_m``, ``standing_point``, ``route_from_start``, ``pois`` (ids), ``room_images``.
+  Ids and labels are generic ("Room A", "Room B", ... by area, largest first; no name is
+  guessed from the contents); the user names rooms in the viewer. ``room_images``: up to 12
+  frames whose camera centre lies inside ``polygon_m``, spread along the walk, each
+  ``{frame, t_s, centre_m, thumbnail}`` (``thumbnail`` = small jpg under ``room_thumbs/``,
+  relative to the bundle; null when no image folder was given).
+- ``doorways[]``: one per doorway between two rooms: ``id`` ("door-A-B"), ``rooms`` (the two
+  room ids), ``centre_m`` ([x, y, 0], floor metres, z up), ``width_m``, ``source``
+  ("watershed": boundary of the two room labels; "reflector": a doorway plane of
+  ``reflectors.py`` lies within 0.6 m of it and gives centre and width).
 - ``search``: ``docs[]`` as in ``pois_search`` (the index of ``pois.json``).
 - ``provenance``: source folders and how the viewer-space matrix was obtained.
 
@@ -43,10 +52,13 @@ import math
 import shutil
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from .contracts import write_text_atomic
 from .navmap import NavGrid
+from .pois_rooms import find_doorways, room_images, split_rooms
+from .pois_search import build_index
 
 SCHEMA = "spacegen.nav_bundle"
 VERSION = 1
@@ -186,12 +198,101 @@ def _slim_poi(poi: dict) -> dict:
 def _slim_room(room: dict) -> dict:
     keys = ("id", "label", "aliases", "confidence", "polygon_m", "area_m2", "centre_m", "pois")
     out = {k: room.get(k) for k in keys}
+    out["room_images"] = room.get("room_images", [])
     out["aliases"] = room.get("aliases", [])
     out["standing_point"] = (
         None if not room.get("standing_point") else {"xy_m": _xy(room["standing_point"])}
     )
     out["route_from_start"] = room.get("route_from_start")
     return out
+
+
+def upgrade_rooms(contract: dict, grid: NavGrid, openings=()) -> dict:
+    """A copy of an older ``pois.json`` whose rooms carry content-guessed names and ids, with
+    generic ids (``pois_rooms.room_name``), ``doorways`` and rebuilt search documents.
+
+    The room split is recomputed from ``grid`` with the contract's own config (it is
+    deterministic); each old room is matched to the new one with the same ``centre_m``
+    (within 5 cm). POIs follow their room. A room a person named (``named_by`` "manual")
+    keeps that name as its label, its id still becomes generic.
+    """
+    from .config import PoiConfig
+
+    config = contract.get("provenance", {}).get("config", {})
+    cfg = PoiConfig(**{k: v for k, v in config.items() if k in PoiConfig.__dataclass_fields__})
+    door_planes = [o for o in openings if o["kind"] == "doorway"]
+    room_map = split_rooms(grid, cfg, door_planes)
+    new_by_centre = list(room_map.rooms)
+
+    mapping, rooms = {}, []
+    for old in contract["rooms"]:
+        match = min(
+            new_by_centre,
+            key=lambda r: math.dist(r["centre_m"], old["centre_m"]),
+        )
+        if math.dist(match["centre_m"], old["centre_m"]) > 0.05:
+            raise ValueError(f"room {old['id']} has no match in the recomputed split")
+        mapping[old["id"]] = match["id"]
+        room = {**old, "id": match["id"], "label": match["id"], "aliases": [], "confidence": 1.0}
+        if old.get("named_by") == "manual":
+            room["label"], room["aliases"] = old["label"], old.get("aliases", [])
+        for key in (
+            ("contents", "auto_label", "named_by") if old.get("named_by") != "manual" else ()
+        ):
+            room.pop(key, None)
+        rooms.append(room)
+    rooms.sort(key=lambda r: r["id"].removeprefix("Room ").rjust(3))
+    pois = [{**p, "room": mapping.get(p.get("room"), p.get("room"))} for p in contract["pois"]]
+    for room in rooms:
+        room["pois"] = [p["id"] for p in pois if p["room"] == room["id"]]
+
+    out = dict(contract)
+    out["rooms"], out["pois"] = rooms, pois
+    out["doorways"] = find_doorways(grid, room_map, door_planes)
+    out["search"] = {**contract.get("search", {}), "docs": build_index(pois, rooms)}
+    return out
+
+
+def camera_frames(cameras_json, frames_json, grid: NavGrid) -> list[dict]:
+    """Frames for `pois_rooms.room_images`: ``name``, ``t_s`` (from ``frames.json``) and the
+    camera centre in the floor frame (from ``cameras.json``: OpenCV world -> camera 4x4),
+    in capture order (``frames.json`` order)."""
+    cams = {c["name"]: c for c in json.loads(Path(cameras_json).read_text())["cameras"]}
+    times = {
+        f["name"]: f["timestamp_s"] for f in json.loads(Path(frames_json).read_text())["frames"]
+    }
+    out = []
+    for name in sorted(cams, key=lambda n: times.get(n, math.inf)):
+        if name not in times:
+            continue
+        w2c = np.asarray(cams[name]["world_to_camera"], float)
+        world = -w2c[:3, :3].T @ w2c[:3, 3]
+        out.append({"name": name, "t_s": times[name], "centre_m": grid.to_floor(world).tolist()})
+    return out
+
+
+def write_room_thumbs(out_dir, rooms: list[dict], images_dir, width: int = 160) -> int:
+    """Small jpg of every frame listed in a room's ``room_images`` under ``room_thumbs/``;
+    sets ``thumbnail`` on each entry. Returns the bytes written."""
+    out = Path(out_dir) / "room_thumbs"
+    out.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for room in rooms:
+        slug = room["id"].lower().replace(" ", "-")
+        for item in room["room_images"]:
+            image = cv2.imread(str(Path(images_dir) / item["frame"]))
+            if image is None:
+                item["thumbnail"] = None
+                continue
+            scale = width / image.shape[1]
+            small = cv2.resize(
+                image, (width, round(image.shape[0] * scale)), interpolation=cv2.INTER_AREA
+            )
+            path = out / f"{slug}-{Path(item['frame']).stem}.jpg"
+            cv2.imwrite(str(path), small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            item["thumbnail"] = f"room_thumbs/{path.name}"
+            total += path.stat().st_size
+    return total
 
 
 def _xy(standing: dict | list) -> list:
@@ -234,6 +335,10 @@ def build_bundle(
         "camera_path_xy_m": np.round(grid.camera_path_xy[::5], 3).tolist(),
         "pois": pois,
         "rooms": [_slim_room(r) for r in contract["rooms"]],
+        "doorways": [
+            {k: d[k] for k in ("id", "rooms", "centre_m", "width_m", "source")}
+            for d in contract.get("doorways", [])
+        ],
         "search": {"docs": contract["search"]["docs"]},
         "provenance": provenance or {},
     }
@@ -268,6 +373,10 @@ def export_bundle(
     scene_frame=None,
     splat_ply=None,
     add_to_meta: bool = False,
+    depth_dir=None,
+    cameras_json=None,
+    frames_json=None,
+    images_dir=None,
 ) -> dict:
     """Read ``nav_dir`` (``grid.json`` + ``grid.npz``) and ``pois_dir`` (``pois.json``,
     ``thumbs/``), choose the viewer-space matrix and write the bundle into ``out_dir``.
@@ -276,7 +385,10 @@ def export_bundle(
     for this scene: exact), ``scene_frame`` + ``splat_ply`` (the viewer's arithmetic
     repeated, see `viewer_from_world_builder`), or nothing (the viewer then passes its own
     matrix to ``createNavKit``). With ``add_to_meta`` the bundle's URL is added to
-    ``viewer_meta``. Returns ``{"out", "pois", "rooms", "bundle_bytes", "thumbnail_bytes"}``.
+    ``viewer_meta``. ``depth_dir`` (``reflectors.json``) gives doorway planes when an older
+    ``pois.json`` is upgraded; ``cameras_json`` + ``frames_json`` (+ ``images_dir`` for thumbnails)
+    give each room's ``room_images``. Returns ``{"out", "pois", "rooms", "doorways",
+    "bundle_bytes", "thumbnail_bytes"}``.
     """
     from .navmap import load_navgrid
 
@@ -284,6 +396,15 @@ def export_bundle(
         raise ValueError("add_to_meta needs viewer_meta")
     grid = load_navgrid(nav_dir)
     contract = json.loads((Path(pois_dir) / "pois.json").read_text())
+    if "doorways" not in contract:  # built before generic room ids: recompute (CPU only)
+        from .navmap import load_openings
+
+        openings = load_openings(depth_dir) if depth_dir else []
+        contract = upgrade_rooms(contract, grid, openings)
+    if cameras_json and frames_json:
+        found = room_images(contract["rooms"], camera_frames(cameras_json, frames_json, grid))
+        for room in contract["rooms"]:
+            room["room_images"] = [dict(i, thumbnail=None) for i in found[room["id"]]]
 
     matrix, source, unit, provenance = (
         None,
@@ -310,6 +431,11 @@ def export_bundle(
     provenance |= {"nav": str(nav_dir), "pois": str(pois_dir)}
     bundle = build_bundle(name, grid, contract, matrix, source, unit, provenance)
     sizes = write_bundle(out_dir, bundle, pois_dir)
+    if images_dir:
+        sizes["room_thumbnail_bytes"] = write_room_thumbs(out_dir, bundle["rooms"], images_dir)
+        write_text_atomic(
+            Path(out_dir) / "nav_bundle.json", json.dumps(bundle, separators=(",", ":"))
+        )
     if add_to_meta:
         meta = json.loads(Path(viewer_meta).read_text())
         meta["nav"] = {"url": "nav_bundle.json", "bytes": sizes["bundle_bytes"], "version": 1}
@@ -319,5 +445,6 @@ def export_bundle(
         "out": str(out_dir),
         "pois": len(bundle["pois"]),
         "rooms": len(bundle["rooms"]),
+        "doorways": len(bundle["doorways"]),
         **sizes,
     }

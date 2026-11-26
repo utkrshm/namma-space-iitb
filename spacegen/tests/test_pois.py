@@ -236,9 +236,10 @@ def test_doorway_splits_two_rooms_and_clicks_resolve(built, world):
     for room in contract["rooms"]:
         assert room["area_m2"] > 10 and room["standing_point"] is not None
         assert room["route_from_start"]["found"]
-    # Both rooms hold a bed, so both are bedrooms, numbered left to right.
-    assert [r["label"] for r in contract["rooms"]] == ["bedroom 1", "bedroom 2"]
-    assert contract["rooms"][0]["aliases"] == ["bedroom"]
+    # Rooms are not named from their contents: generic ids by area, largest first.
+    assert [r["label"] for r in contract["rooms"]] == ["Room A", "Room B"]
+    assert contract["rooms"][0]["aliases"] == []
+    assert [d["rooms"] for d in contract["doorways"]] == [["Room A", "Room B"]]
 
 
 def test_one_room_stays_one_room(world):
@@ -319,8 +320,10 @@ def test_normalise_rules():
 def test_route_between_pois_uses_the_doorway(built, world):
     contract, _ = built
     grid = world[3]
-    a = of_class(contract, "sofa")[0]["standing_point"]["xy_m"]
-    b = of_class(contract, "bed")[1]["standing_point"]["xy_m"]
+    sofa = of_class(contract, "sofa")[0]
+    a = sofa["standing_point"]["xy_m"]
+    b = next(p for p in of_class(contract, "bed") if p["room"] != sofa["room"])
+    b = b["standing_point"]["xy_m"]  # the bed in the other room
     r = route(grid, a, b)
     assert r.polyline is not None and r.length_m > math.dist(a, b) - 1e-6
     assert any(
