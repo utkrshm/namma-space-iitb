@@ -33,6 +33,10 @@ Output ``<out>/``: ``nav_bundle.json`` and ``thumbs/<poi id>.jpg``. Schema (``ve
   room ids), ``centre_m`` ([x, y, 0], floor metres, z up), ``width_m``, ``source``
   ("watershed": boundary of the two room labels; "reflector": a doorway plane of
   ``reflectors.py`` lies within 0.6 m of it and gives centre and width).
+- ``mesh`` (optional): ``{url, frame}``, a GLB of the scene in the floor frame (z up, metres)
+  copied next to the bundle for wall collision; ``transforms.viewer_from_floor`` (16 numbers,
+  row-major 4x4 floor frame -> viewer space) places it. The viewer keeps the splat as the
+  picture and uses the mesh only to stop the camera at walls.
 - ``search``: ``docs[]`` as in ``pois_search`` (the index of ``pois.json``).
 - ``provenance``: source folders and how the viewer-space matrix was obtained.
 
@@ -253,6 +257,16 @@ def upgrade_rooms(contract: dict, grid: NavGrid, openings=()) -> dict:
     return out
 
 
+def viewer_from_floor(grid: NavGrid, viewer_from_world: list[float]) -> list[float]:
+    """Row-major 4x4 from the floor frame (the mesh's) to viewer space:
+    ``viewer_from_world`` after ``world = floor / metres_per_unit @ rotation + origin``."""
+    world_from_floor = np.eye(4)
+    world_from_floor[:3, :3] = np.asarray(grid.rotation, float).T / float(grid.mpu)
+    world_from_floor[:3, 3] = np.asarray(grid.origin, float)
+    matrix = np.asarray(viewer_from_world, float).reshape(4, 4) @ world_from_floor
+    return [round(float(v), 9) for v in matrix.ravel()]
+
+
 def camera_frames(cameras_json, frames_json, grid: NavGrid) -> list[dict]:
     """Frames for `pois_rooms.room_images`: ``name``, ``t_s`` (from ``frames.json``) and the
     camera centre in the floor frame (from ``cameras.json``: OpenCV world -> camera 4x4),
@@ -377,6 +391,7 @@ def export_bundle(
     cameras_json=None,
     frames_json=None,
     images_dir=None,
+    mesh_glb=None,
 ) -> dict:
     """Read ``nav_dir`` (``grid.json`` + ``grid.npz``) and ``pois_dir`` (``pois.json``,
     ``thumbs/``), choose the viewer-space matrix and write the bundle into ``out_dir``.
@@ -385,7 +400,8 @@ def export_bundle(
     for this scene: exact), ``scene_frame`` + ``splat_ply`` (the viewer's arithmetic
     repeated, see `viewer_from_world_builder`), or nothing (the viewer then passes its own
     matrix to ``createNavKit``). With ``add_to_meta`` the bundle's URL is added to
-    ``viewer_meta``. ``depth_dir`` (``reflectors.json``) gives doorway planes when an older
+    ``viewer_meta``. ``mesh_glb`` is copied to the bundle and placed with ``viewer_from_floor``.
+    ``depth_dir`` (``reflectors.json``) gives doorway planes when an older
     ``pois.json`` is upgraded; ``cameras_json`` + ``frames_json`` (+ ``images_dir`` for thumbnails)
     give each room's ``room_images``. Returns ``{"out", "pois", "rooms", "doorways",
     "bundle_bytes", "thumbnail_bytes"}``.
@@ -430,7 +446,14 @@ def export_bundle(
 
     provenance |= {"nav": str(nav_dir), "pois": str(pois_dir)}
     bundle = build_bundle(name, grid, contract, matrix, source, unit, provenance)
+    if mesh_glb:
+        if matrix is None:
+            raise ValueError("mesh_glb needs a viewer-space matrix (viewer_meta or scene_frame)")
+        bundle["transforms"]["viewer_from_floor"] = viewer_from_floor(grid, matrix)
+        bundle["mesh"] = {"url": Path(mesh_glb).name, "frame": "floor frame, metres, z up"}
     sizes = write_bundle(out_dir, bundle, pois_dir)
+    if mesh_glb:
+        shutil.copyfile(mesh_glb, Path(out_dir) / Path(mesh_glb).name)
     if images_dir:
         sizes["room_thumbnail_bytes"] = write_room_thumbs(out_dir, bundle["rooms"], images_dir)
         write_text_atomic(

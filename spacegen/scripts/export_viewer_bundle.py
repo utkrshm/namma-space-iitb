@@ -39,6 +39,7 @@ def main() -> None:
     parser.add_argument("--cameras", type=Path, default=None, help="splat cameras.json")
     parser.add_argument("--frames", type=Path, default=None, help="frames.json (timestamps)")
     parser.add_argument("--images", type=Path, default=None, help="frames/images for thumbnails")
+    parser.add_argument("--mesh-glb", type=Path, default=None, help="GLB (floor frame, z up)")
     args = parser.parse_args()
 
     if args.add_to_meta and not args.viewer_meta:
@@ -57,6 +58,7 @@ def main() -> None:
         args.cameras,
         args.frames,
         args.images,
+        args.mesh_glb,
     )
     print(json.dumps(result))
 
