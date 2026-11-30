@@ -1,0 +1,6 @@
+{
+  "source": "independent RGB-D TSDF mesh",
+  "frame": "floor metres z up",
+  "faces": 443816,
+  "rule": "All reconstructed mesh triangles retained; no plane fitting or splat voxels"
+}

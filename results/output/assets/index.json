@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "scenes": [
+    {
+      "id": "live-30s",
+      "title": "Vyas room live test",
+      "poster": "live-30s/poster.jpg",
+      "splat_bytes": 59508,
+      "splat_count": 3704,
+      "video_duration_s": 29.96666666666667,
+      "pose_count": 32
+    }
+  ]
+}

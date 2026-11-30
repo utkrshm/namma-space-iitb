@@ -1,0 +1,9 @@
+{
+  "name": "r2-submission-tools",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "@playcanvas/splat-transform": "1.6.0"
+  }
+}

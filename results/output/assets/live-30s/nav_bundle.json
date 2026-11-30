@@ -1,0 +1,1310 @@
+{
+  "schema": "spacegen.nav_bundle",
+  "version": 1,
+  "run": "live-30s",
+  "units": {
+    "floor": "metres, z up",
+    "viewer": "camera heights, y up"
+  },
+  "grid": {
+    "origin_xy": [
+      -4.229961158204508,
+      -1.7495268771978445
+    ],
+    "cell": 0.1,
+    "ny": 60,
+    "nx": 66,
+    "params": {
+      "snap_limit": 1.0,
+      "clearance_weight": 1.0,
+      "clearance_preferred": 0.4
+    },
+    "encoding": "base64",
+    "clear_b64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQEBAQEBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQECAgICAgICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQEBAgICAwMDAwMCAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAgICAgMDBAQEBAQDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQECAgMDAwQEBQUFBQQDAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAgICAwQEBAUFBQYGBQQDAgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQECAgMDBAUFBQUGBgcGBQQDAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAgICAwQEBQUGBgYHBwYFBQQEAwIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQECAgMDBAUFBQYHBwcHBgUFBAMDAwIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAQICAwQEBQUGBgcHBwcGBQUEAwICAgIBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQECAgMEBQUGBwcGBgYFBQQDAgIBAQEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAgIDBAUFBgYFBQUFBAMCAgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQICAwQFBQUFBAQEAwICAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQECAgMEBAQEAwMDAgIBAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAgIDAwMDAgICAgEBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAQICAgICAgEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQEBAQEBAQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "transforms": {
+    "world_to_floor": {
+      "rotation": [
+        [
+          0.9989865325655518,
+          -0.04211739376624705,
+          -0.01587554392751547
+        ],
+        [
+          -1.734723475976807e-18,
+          -0.3527108185598782,
+          0.93573237545295
+        ],
+        [
+          -0.04501008501053491,
+          -0.9347840411630697,
+          -0.3523533576314902
+        ]
+      ],
+      "origin": [
+        0.5017035131129579,
+        9.592602581992828,
+        2.895791605189823
+      ],
+      "metres_per_unit": 0.1495734038377132,
+      "formula": "floor = (world - origin) @ rotation.T * metres_per_unit"
+    },
+    "viewer_from_world": [
+      0.09961454404257608,
+      -0.004199761297593902,
+      -0.001583039428675751,
+      -0.005106173348009334,
+      -0.004488207748033693,
+      -0.09321255392662221,
+      -0.035135127369726044,
+      0.9981467419499591,
+      1.7297899667936035e-19,
+      0.035170771801591366,
+      -0.0933071176517645,
+      -0.06718126839418706,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "viewer_from_floor": [
+      0.6666666666666666,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.6666666666666666,
+      0.0,
+      0.0,
+      -0.6666666666666666,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "eye_height_m": 1.5
+  },
+  "start_xy_m": [
+    1.0404518298738048,
+    -0.9119008480362287
+  ],
+  "camera_path_xy_m": [
+    [
+      1.0404518298738048,
+      -0.9119008480362287
+    ],
+    [
+      0.8869975082916913,
+      -0.5741546112402438
+    ],
+    [
+      0.6949706210217359,
+      -0.42561255976864804
+    ],
+    [
+      0.17141866214471735,
+      -0.20749773210119493
+    ],
+    [
+      0.1517020307878373,
+      -0.13023229279860682
+    ],
+    [
+      0.028722100337934396,
+      0.09929927391298944
+    ],
+    [
+      0.007982775791664804,
+      0.09747042193987808
+    ],
+    [
+      0.009030232212013913,
+      0.0765612213090486
+    ],
+    [
+      0.0001697249327446337,
+      -0.0004048219367459721
+    ],
+    [
+      -0.008737194749274778,
+      0.008683015088414597
+    ],
+    [
+      -0.00825874041258754,
+      0.012976938675149957
+    ],
+    [
+      -0.027749431239059777,
+      0.02516905708579288
+    ],
+    [
+      -0.027229658721900037,
+      0.013785393853134875
+    ],
+    [
+      -0.04605039118764118,
+      0.025234600280687247
+    ],
+    [
+      0.06595483961733226,
+      -0.1303916703843988
+    ],
+    [
+      0.238094003601425,
+      -0.4439934412563354
+    ],
+    [
+      0.2204281698950325,
+      -0.40678065317956297
+    ],
+    [
+      0.17913595038317445,
+      -0.36506393096356343
+    ],
+    [
+      0.15728755415351303,
+      -0.3846217197895465
+    ],
+    [
+      0.12401732107349636,
+      -0.3719971721761108
+    ],
+    [
+      0.07233984643492104,
+      -0.3096079193970068
+    ],
+    [
+      0.0014526729631706538,
+      -0.19480763372520016
+    ],
+    [
+      -0.07773175787065638,
+      -0.008345542939579398
+    ],
+    [
+      -0.5240308467800526,
+      0.4544198928271109
+    ],
+    [
+      -0.3797473755642085,
+      0.8961361820419333
+    ],
+    [
+      -0.18012589328801487,
+      0.9357117497262317
+    ],
+    [
+      -0.19522256752194497,
+      0.9558442226131529
+    ],
+    [
+      -0.29152944976328415,
+      1.006785853252824
+    ],
+    [
+      -0.306021097944327,
+      0.9877388880012381
+    ],
+    [
+      -0.27465654029003833,
+      0.9728140981849098
+    ],
+    [
+      -0.2501533993044284,
+      0.9628441733441513
+    ],
+    [
+      -0.2362707305175164,
+      1.0018965629637337
+    ]
+  ],
+  "pois": [
+    {
+      "label": "bed",
+      "category": "bed",
+      "text": null,
+      "kind": "object",
+      "position": [
+        4.714941667431765,
+        8.222482939700196,
+        12.771633776430205
+      ],
+      "centre_m": [
+        0.6147301883753613,
+        1.4545117989932037,
+        -0.3572797644828616
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": "room-1",
+      "box": {
+        "centre_m": [
+          0.6147301883753613,
+          1.4545117989932037,
+          -0.3572797644828616
+        ],
+        "size_m": [
+          2.2257382603910143,
+          2.105634317056194,
+          2.40937321226443
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          1.0404518298738048,
+          -0.9119008480362287
+        ]
+      },
+      "view": {
+        "position_m": [
+          1.0404518298738048,
+          -0.9119008480362287,
+          1.2712840195406874
+        ],
+        "look_at_m": [
+          0.6147301883753613,
+          1.4545117989932037,
+          -0.3572797644828616
+        ]
+      },
+      "thumbnail": "pois_thumbs/000000-000.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00000.jpg",
+          "answer": "answers/000000.json",
+          "bbox_0_1000": [
+            0.0,
+            436.0,
+            997.0,
+            987.0
+          ],
+          "thumbnail": "pois_thumbs/000000-000.jpg",
+          "position_world": [
+            4.714941667431765,
+            8.222482939700196,
+            12.771633776430205
+          ],
+          "visible_evidence": "black mattress",
+          "position": [
+            4.714941667431765,
+            8.222482939700196,
+            12.771633776430205
+          ],
+          "point_count": 33082,
+          "depth_median": 18.7622652053833,
+          "bounds_world": [
+            [
+              -3.4514496874892386,
+              1.6506066567622566,
+              8.849873066355835
+            ],
+            [
+              10.746536059376018,
+              14.32973843686261,
+              19.11512811865857
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00001"
+    },
+    {
+      "label": "desk",
+      "category": "desk",
+      "text": null,
+      "kind": "object",
+      "position": [
+        -4.385506125694398,
+        -0.2034056489166034,
+        20.95597144466234
+      ],
+      "centre_m": [
+        -0.7114293605190793,
+        3.044514742724271,
+        0.4507485580146229
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": "room-1",
+      "box": {
+        "centre_m": [
+          -0.7114293605190793,
+          3.044514742724271,
+          0.4507485580146229
+        ],
+        "size_m": [
+          1.1763462778964284,
+          1.3927748512706062,
+          1.3043710837635476
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          1.0404518298738048,
+          -0.9119008480362287
+        ]
+      },
+      "view": {
+        "position_m": [
+          1.0404518298738048,
+          -0.9119008480362287,
+          1.2712840195406874
+        ],
+        "look_at_m": [
+          -0.7114293605190793,
+          3.044514742724271,
+          0.4507485580146229
+        ]
+      },
+      "thumbnail": "pois_thumbs/000000-001.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00000.jpg",
+          "answer": "answers/000000.json",
+          "bbox_0_1000": [
+            0.0,
+            360.0,
+            300.0,
+            500.0
+          ],
+          "thumbnail": "pois_thumbs/000000-001.jpg",
+          "position_world": [
+            -4.385506125694398,
+            -0.2034056489166034,
+            20.95597144466234
+          ],
+          "visible_evidence": "wooden surface",
+          "position": [
+            -4.385506125694398,
+            -0.2034056489166034,
+            20.95597144466234
+          ],
+          "point_count": 2610,
+          "depth_median": 28.25601863861084,
+          "bounds_world": [
+            [
+              -8.631051500442144,
+              -3.5024057066383474,
+              16.38641986777038
+            ],
+            [
+              -1.1364954051994713,
+              2.5788025242932178,
+              24.04538306940744
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00002"
+    },
+    {
+      "label": "desk",
+      "category": "desk",
+      "text": null,
+      "kind": "object",
+      "position": [
+        -2.1646909758379014,
+        -6.447277785349352,
+        21.374585609994263
+      ],
+      "centre_m": [
+        -0.34125099296049005,
+        3.432506967590439,
+        1.286746147686512
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": "room-1",
+      "box": {
+        "centre_m": [
+          -0.34125099296049005,
+          3.432506967590439,
+          1.286746147686512
+        ],
+        "size_m": [
+          1.3386761875454196,
+          1.3341426028138583,
+          1.5626357973681486
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          0.0001697249327446337,
+          -0.0004048219367459721
+        ]
+      },
+      "view": {
+        "position_m": [
+          0.0001697249327446337,
+          -0.0004048219367459721,
+          1.5011637321324045
+        ],
+        "look_at_m": [
+          -0.34125099296049005,
+          3.432506967590439,
+          1.286746147686512
+        ]
+      },
+      "thumbnail": "pois_thumbs/000008-000.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00008.jpg",
+          "answer": "answers/000008.json",
+          "bbox_0_1000": [
+            347.0,
+            396.0,
+            843.0,
+            715.0
+          ],
+          "thumbnail": "pois_thumbs/000008-000.jpg",
+          "position_world": [
+            -2.1646909758379014,
+            -6.447277785349352,
+            21.374585609994263
+          ],
+          "visible_evidence": "wooden surface",
+          "position": [
+            -2.1646909758379014,
+            -6.447277785349352,
+            21.374585609994263
+          ],
+          "point_count": 9690,
+          "depth_median": 22.499568939208984,
+          "bounds_world": [
+            [
+              -6.791701703503374,
+              -10.044905791789,
+              17.570063167799653
+            ],
+            [
+              1.713417221452399,
+              -1.6833147404723017,
+              23.950549523982353
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00003"
+    },
+    {
+      "label": "bed",
+      "category": "bed",
+      "text": null,
+      "kind": "object",
+      "position": [
+        0.968615645833388,
+        -0.5700647355561159,
+        20.18004172541901
+      ],
+      "centre_m": [
+        0.09274554998106077,
+        2.9552586189176315,
+        0.5068623708887551
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": "room-1",
+      "box": {
+        "centre_m": [
+          0.09274554998106077,
+          2.9552586189176315,
+          0.5068623708887551
+        ],
+        "size_m": [
+          0.9789877675733153,
+          1.420429855703356,
+          1.8760272370712203
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          0.0001697249327446337,
+          -0.0004048219367459721
+        ]
+      },
+      "view": {
+        "position_m": [
+          0.0001697249327446337,
+          -0.0004048219367459721,
+          1.5011637321324045
+        ],
+        "look_at_m": [
+          0.09274554998106077,
+          2.9552586189176315,
+          0.5068623708887551
+        ]
+      },
+      "thumbnail": "pois_thumbs/000008-001.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00008.jpg",
+          "answer": "answers/000008.json",
+          "bbox_0_1000": [
+            560.0,
+            500.0,
+            1000.0,
+            998.0
+          ],
+          "thumbnail": "pois_thumbs/000008-001.jpg",
+          "position_world": [
+            0.968615645833388,
+            -0.5700647355561159,
+            20.18004172541901
+          ],
+          "visible_evidence": "mattress and pillow",
+          "position": [
+            0.968615645833388,
+            -0.5700647355561159,
+            20.18004172541901
+          ],
+          "point_count": 13069,
+          "depth_median": 19.80284881591797,
+          "bounds_world": [
+            [
+              -2.095102760489182,
+              -6.9494421017584385,
+              16.40668862343429
+            ],
+            [
+              3.903227678637451,
+              3.8945826899760054,
+              22.4679680842942
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00004"
+    },
+    {
+      "label": "curtain",
+      "category": "curtain",
+      "text": null,
+      "kind": "object",
+      "position": [
+        -14.326368412419017,
+        -6.23766132373686,
+        10.806180054784203
+      ],
+      "centre_m": [
+        -2.134696126533388,
+        1.9422872176872736,
+        1.8962974343543324
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": null,
+      "box": {
+        "centre_m": [
+          -2.134696126533388,
+          1.9422872176872736,
+          1.8962974343543324
+        ],
+        "size_m": [
+          1.6244377498282911,
+          2.975556199163909,
+          3.81941054220884
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          0.2204281698950325,
+          -0.40678065317956297
+        ]
+      },
+      "view": {
+        "position_m": [
+          0.2204281698950325,
+          -0.40678065317956297,
+          1.4312333239985322
+        ],
+        "look_at_m": [
+          -2.134696126533388,
+          1.9422872176872736,
+          1.8962974343543324
+        ]
+      },
+      "thumbnail": "pois_thumbs/000016-000.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00016.jpg",
+          "answer": "answers/000016.json",
+          "bbox_0_1000": [
+            86.0,
+            0.0,
+            974.0,
+            830.0
+          ],
+          "thumbnail": "pois_thumbs/000016-000.jpg",
+          "position_world": [
+            -14.326368412419017,
+            -6.23766132373686,
+            10.806180054784203
+          ],
+          "visible_evidence": "beige fabric hanging",
+          "position": [
+            -14.326368412419017,
+            -6.23766132373686,
+            10.806180054784203
+          ],
+          "point_count": 42619,
+          "depth_median": 22.218894958496094,
+          "bounds_world": [
+            [
+              -19.354798939475625,
+              -16.87284275528211,
+              4.160703654519331
+            ],
+            [
+              -9.61521946470874,
+              5.080568416674133,
+              17.145626441464383
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00005"
+    },
+    {
+      "label": "person",
+      "category": "person",
+      "text": null,
+      "kind": "object",
+      "position": [
+        -9.977736402618268,
+        3.06780048146733,
+        16.87520209294335
+      ],
+      "centre_m": [
+        -1.557947963523973,
+        2.3007912372168833,
+        0.24608850455955755
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": null,
+      "box": {
+        "centre_m": [
+          -1.557947963523973,
+          2.3007912372168833,
+          0.24608850455955755
+        ],
+        "size_m": [
+          0.8715269643148317,
+          1.2977689758754654,
+          2.024665627981834
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          0.2204281698950325,
+          -0.40678065317956297
+        ]
+      },
+      "view": {
+        "position_m": [
+          0.2204281698950325,
+          -0.40678065317956297,
+          1.4312333239985322
+        ],
+        "look_at_m": [
+          -1.557947963523973,
+          2.3007912372168833,
+          0.24608850455955755
+        ]
+      },
+      "thumbnail": "pois_thumbs/000016-001.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00016.jpg",
+          "answer": "answers/000016.json",
+          "bbox_0_1000": [
+            600.0,
+            500.0,
+            994.0,
+            990.0
+          ],
+          "thumbnail": "pois_thumbs/000016-001.jpg",
+          "position_world": [
+            -9.977736402618268,
+            3.06780048146733,
+            16.87520209294335
+          ],
+          "visible_evidence": "sitting on chair",
+          "position": [
+            -9.977736402618268,
+            3.06780048146733,
+            16.87520209294335
+          ],
+          "point_count": 11845,
+          "depth_median": 21.70024299621582,
+          "bounds_world": [
+            [
+              -12.74879685704915,
+              -3.5987922217182433,
+              14.539073750777415
+            ],
+            [
+              -7.516017487928443,
+              8.912387125314119,
+              19.09554804948824
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00006"
+    },
+    {
+      "label": "desk",
+      "category": "desk",
+      "text": null,
+      "kind": "object",
+      "position": [
+        -19.53507755455864,
+        10.74178102891198,
+        1.6325888097858368
+      ],
+      "centre_m": [
+        -2.9981720782063337,
+        -0.23742495714704737,
+        0.04079125378369208
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": null,
+      "box": {
+        "centre_m": [
+          -2.9981720782063337,
+          -0.23742495714704737,
+          0.04079125378369208
+        ],
+        "size_m": [
+          1.559896257060497,
+          1.3458387430220302,
+          1.3567009286029508
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          -0.3797473755642085,
+          0.8961361820419333
+        ]
+      },
+      "view": {
+        "position_m": [
+          -0.3797473755642085,
+          0.8961361820419333,
+          1.604623241167671
+        ],
+        "look_at_m": [
+          -2.9981720782063337,
+          -0.23742495714704737,
+          0.04079125378369208
+        ]
+      },
+      "thumbnail": "pois_thumbs/000024-000.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00024.jpg",
+          "answer": "answers/000024.json",
+          "bbox_0_1000": [
+            0.0,
+            638.0,
+            347.0,
+            998.0
+          ],
+          "thumbnail": "pois_thumbs/000024-000.jpg",
+          "position_world": [
+            -19.53507755455864,
+            10.74178102891198,
+            1.6325888097858368
+          ],
+          "visible_evidence": "wooden desk surface",
+          "position": [
+            -19.53507755455864,
+            10.74178102891198,
+            1.6325888097858368
+          ],
+          "point_count": 7705,
+          "depth_median": 19.882970809936523,
+          "bounds_world": [
+            [
+              -23.99720161507553,
+              8.323035968661893,
+              -2.4617207579978815
+            ],
+            [
+              -13.946341286585445,
+              14.844365159935435,
+              4.695993086990722
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00007"
+    },
+    {
+      "label": "chair",
+      "category": "chair",
+      "text": null,
+      "kind": "object",
+      "position": [
+        -20.959353345633264,
+        12.764520730562923,
+        5.42598042746434
+      ],
+      "centre_m": [
+        -3.232740122104441,
+        0.1867887251166943,
+        -0.4323591245101164
+      ],
+      "confidence": 0.9,
+      "aliases": [],
+      "hints": [],
+      "room": null,
+      "box": {
+        "centre_m": [
+          -3.232740122104441,
+          0.1867887251166943,
+          -0.4323591245101164
+        ],
+        "size_m": [
+          1.3382627047253715,
+          1.2775479456020975,
+          1.3368138466875397
+        ],
+        "yaw_rad": 0.0
+      },
+      "standing_point": {
+        "xy_m": [
+          -0.3797473755642085,
+          0.8961361820419333
+        ]
+      },
+      "view": {
+        "position_m": [
+          -0.3797473755642085,
+          0.8961361820419333,
+          1.604623241167671
+        ],
+        "look_at_m": [
+          -3.232740122104441,
+          0.1867887251166943,
+          -0.4323591245101164
+        ]
+      },
+      "thumbnail": "pois_thumbs/000024-001.jpg",
+      "route_from_start": null,
+      "evidence": [
+        {
+          "frame": "00024.jpg",
+          "answer": "answers/000024.json",
+          "bbox_0_1000": [
+            240.0,
+            710.0,
+            610.0,
+            998.0
+          ],
+          "thumbnail": "pois_thumbs/000024-001.jpg",
+          "position_world": [
+            -20.959353345633264,
+            12.764520730562923,
+            5.42598042746434
+          ],
+          "visible_evidence": "black chair with towel",
+          "position": [
+            -20.959353345633264,
+            12.764520730562923,
+            5.42598042746434
+          ],
+          "point_count": 6532,
+          "depth_median": 21.071799278259277,
+          "bounds_world": [
+            [
+              -24.851415809982285,
+              8.382823768378683,
+              1.7101455755470298
+            ],
+            [
+              -16.280838240739286,
+              15.035819068563667,
+              8.330301319794811
+            ]
+          ]
+        }
+      ],
+      "id": "poi-00008"
+    }
+  ],
+  "rooms": [
+    {
+      "id": "room-1",
+      "label": "bedroom",
+      "aliases": [],
+      "confidence": 1.0,
+      "polygon_m": [
+        [
+          1.620038841795493,
+          1.1004731228021556
+        ],
+        [
+          1.4200388417954928,
+          0.9004731228021559
+        ],
+        [
+          1.120038841795493,
+          0.9004731228021559
+        ],
+        [
+          0.2200388417954926,
+          1.2004731228021557
+        ],
+        [
+          -0.7799611582045074,
+          1.9004731228021559
+        ],
+        [
+          0.12003884179549296,
+          2.7004731228021557
+        ],
+        [
+          0.620038841795493,
+          2.7004731228021557
+        ],
+        [
+          1.5200388417954924,
+          2.0004731228021555
+        ],
+        [
+          1.7200388417954926,
+          2.0004731228021555
+        ]
+      ],
+      "area_m2": 3.0200000000000005,
+      "centre_m": [
+        1.0200388417954924,
+        1.6004731228021556
+      ],
+      "standing_point": {
+        "xy_m": [
+          1.0200388417954924,
+          1.6004731228021556
+        ]
+      },
+      "route_from_start": null,
+      "pois": [
+        "poi-00001",
+        "poi-00002",
+        "poi-00003",
+        "poi-00004"
+      ],
+      "room_images": [
+        {
+          "frame": "00000.jpg",
+          "t_s": 0.03333333333333333,
+          "centre_m": [
+            1.0404518298738048,
+            -0.9119008480362287
+          ],
+          "thumbnail": "room_thumbs/000000.jpg"
+        },
+        {
+          "frame": "00008.jpg",
+          "t_s": 8.333333333333334,
+          "centre_m": [
+            0.0001697249327446337,
+            -0.0004048219367459721
+          ],
+          "thumbnail": "room_thumbs/000008.jpg"
+        }
+      ],
+      "category": "bedroom",
+      "counts": {
+        "bedroom": 2
+      },
+      "photo_evidence": {
+        "frames": [
+          "00000.jpg",
+          "00008.jpg"
+        ],
+        "zones": [
+          "bedroom",
+          "bedroom"
+        ]
+      }
+    }
+  ],
+  "doorways": [],
+  "mesh": {
+    "url": "mesh_web.glb",
+    "frame": "floor metres z up"
+  },
+  "search": {
+    "docs": [
+      {
+        "id": "poi-00001",
+        "type": "poi",
+        "label": "bed",
+        "tokens": {
+          "label": [
+            "bed"
+          ],
+          "alias": [],
+          "category": [
+            "bed"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          0.6147301883753613,
+          1.4545117989932037
+        ],
+        "room": "room-1",
+        "confidence": 0.9
+      },
+      {
+        "id": "poi-00002",
+        "type": "poi",
+        "label": "desk",
+        "tokens": {
+          "label": [
+            "desk"
+          ],
+          "alias": [],
+          "category": [
+            "desk"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          -0.7114293605190793,
+          3.044514742724271
+        ],
+        "room": "room-1",
+        "confidence": 0.9
+      },
+      {
+        "id": "poi-00003",
+        "type": "poi",
+        "label": "desk",
+        "tokens": {
+          "label": [
+            "desk"
+          ],
+          "alias": [],
+          "category": [
+            "desk"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          -0.34125099296049005,
+          3.432506967590439
+        ],
+        "room": "room-1",
+        "confidence": 0.9
+      },
+      {
+        "id": "poi-00004",
+        "type": "poi",
+        "label": "bed",
+        "tokens": {
+          "label": [
+            "bed"
+          ],
+          "alias": [],
+          "category": [
+            "bed"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          0.09274554998106077,
+          2.9552586189176315
+        ],
+        "room": "room-1",
+        "confidence": 0.9
+      },
+      {
+        "id": "poi-00005",
+        "type": "poi",
+        "label": "curtain",
+        "tokens": {
+          "label": [
+            "curtain"
+          ],
+          "alias": [],
+          "category": [
+            "curtain"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          -2.134696126533388,
+          1.9422872176872736
+        ],
+        "room": null,
+        "confidence": 0.9
+      },
+      {
+        "id": "poi-00006",
+        "type": "poi",
+        "label": "person",
+        "tokens": {
+          "label": [
+            "person"
+          ],
+          "alias": [],
+          "category": [
+            "person"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          -1.557947963523973,
+          2.3007912372168833
+        ],
+        "room": null,
+        "confidence": 0.9
+      },
+      {
+        "id": "poi-00007",
+        "type": "poi",
+        "label": "desk",
+        "tokens": {
+          "label": [
+            "desk"
+          ],
+          "alias": [],
+          "category": [
+            "desk"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          -2.9981720782063337,
+          -0.23742495714704737
+        ],
+        "room": null,
+        "confidence": 0.9
+      },
+      {
+        "id": "poi-00008",
+        "type": "poi",
+        "label": "chair",
+        "tokens": {
+          "label": [
+            "chair"
+          ],
+          "alias": [],
+          "category": [
+            "chair"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          -3.232740122104441,
+          0.1867887251166943
+        ],
+        "room": null,
+        "confidence": 0.9
+      },
+      {
+        "id": "room-1",
+        "type": "room",
+        "label": "bedroom",
+        "tokens": {
+          "label": [
+            "bedroom"
+          ],
+          "alias": [],
+          "category": [
+            "bedroom"
+          ],
+          "hint": [],
+          "room": []
+        },
+        "xy": [
+          1.0200388417954924,
+          1.6004731228021556
+        ],
+        "room": "room-1",
+        "confidence": 1.0,
+        "polygon": [
+          [
+            1.620038841795493,
+            1.1004731228021556
+          ],
+          [
+            1.4200388417954928,
+            0.9004731228021559
+          ],
+          [
+            1.120038841795493,
+            0.9004731228021559
+          ],
+          [
+            0.2200388417954926,
+            1.2004731228021557
+          ],
+          [
+            -0.7799611582045074,
+            1.9004731228021559
+          ],
+          [
+            0.12003884179549296,
+            2.7004731228021557
+          ],
+          [
+            0.620038841795493,
+            2.7004731228021557
+          ],
+          [
+            1.5200388417954924,
+            2.0004731228021555
+          ],
+          [
+            1.7200388417954926,
+            2.0004731228021555
+          ]
+        ]
+      }
+    ]
+  },
+  "provenance": {
+    "geometry": "selected RGB-D TSDF, not trained splat",
+    "floor": "RGB-D mesh height distribution + median camera up; no plane fitting",
+    "room_names": "contextual Qwen image vote"
+  }
+}

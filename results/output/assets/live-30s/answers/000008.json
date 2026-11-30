@@ -1,0 +1,37 @@
+{
+  "zone": "bedroom",
+  "sign_text": null,
+  "objects": [
+    "desk",
+    "bed",
+    "laptop",
+    "shelves"
+  ],
+  "detections": [
+    {
+      "category": "desk",
+      "bbox": [
+        347,
+        396,
+        843,
+        715
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "wooden surface"
+    },
+    {
+      "category": "bed",
+      "bbox": [
+        560,
+        500,
+        1000,
+        998
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "mattress and pillow"
+    }
+  ],
+  "raw": "{\"zone\":\"bedroom\", \"sign_text\":null, \"objects\":[\"desk\", \"bed\", \"laptop\", \"shelves\"], \"detections\": [{\"category\":\"desk\", \"bbox\": [347, 396, 843, 715], \"text\": null, \"confidence\": \"high\", \"evidence\": \"wooden surface\"}, {\"category\":\"bed\", \"bbox\": [560, 500, 1000, 998], \"text\": null, \"confidence\": \"high\", \"evidence\": \"mattress and pillow\"}]}"
+}

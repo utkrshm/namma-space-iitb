@@ -1,0 +1,38 @@
+[
+  {
+    "frame": "00000.jpg",
+    "answer": "answers/000000.json",
+    "detections": 2,
+    "localized": 2,
+    "unlocalized": [],
+    "room": "room-1",
+    "image_sha256": "48bf65d1520ded2e7bd5854d9f6dcb2848ec2c8495819c882bb39a46c901229b"
+  },
+  {
+    "frame": "00008.jpg",
+    "answer": "answers/000008.json",
+    "detections": 2,
+    "localized": 2,
+    "unlocalized": [],
+    "room": "room-1",
+    "image_sha256": "6e536c099cd9c68a641fe261867eaaa139d875689cab83ff6b5b4192d3913f84"
+  },
+  {
+    "frame": "00016.jpg",
+    "answer": "answers/000016.json",
+    "detections": 2,
+    "localized": 2,
+    "unlocalized": [],
+    "room": "room-0",
+    "image_sha256": "30fcac7bd037623416795ce91219a126e7ef8381647fede115c6695289c01534"
+  },
+  {
+    "frame": "00024.jpg",
+    "answer": "answers/000024.json",
+    "detections": 2,
+    "localized": 2,
+    "unlocalized": [],
+    "room": "room-0",
+    "image_sha256": "4ac97def117d175a69d1ba961be3496e7ffeffa62022abf2800c66c981b10087"
+  }
+]

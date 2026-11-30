@@ -1,0 +1,36 @@
+{
+  "zone": "residential bedroom",
+  "sign_text": null,
+  "objects": [
+    "curtains",
+    "person sitting",
+    "bucket"
+  ],
+  "detections": [
+    {
+      "category": "curtain",
+      "bbox": [
+        86,
+        0,
+        974,
+        830
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "beige fabric hanging"
+    },
+    {
+      "category": "person",
+      "bbox": [
+        600,
+        500,
+        994,
+        990
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "sitting on chair"
+    }
+  ],
+  "raw": "```json\n{\"zone\":\"residential bedroom\", \"sign_text\":null, \"objects\":[\"curtains\", \"person sitting\", \"bucket\"], \"detections\":[{\"category\":\"curtain\", \"bbox\":[86,0,974,830], \"text\":null, \"confidence\":\"high\", \"evidence\":\"beige fabric hanging\"}, {\"category\":\"person\", \"bbox\":[600,500,994,990], \"text\":null, \"confidence\":\"high\", \"evidence\":\"sitting on chair\"}]}\n```"
+}

@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "id": "live-30s",
+  "title": "Vyas room live test",
+  "units": "camera heights (1.5 estimated metres)",
+  "viewer_from_world": [
+    0.09961454404257608,
+    -0.004199761297593902,
+    -0.001583039428675751,
+    -0.005106173348009334,
+    -0.004488207748033693,
+    -0.09321255392662221,
+    -0.035135127369726044,
+    0.9981467419499591,
+    1.7297899667936035e-19,
+    0.035170771801591366,
+    -0.0933071176517645,
+    -0.06718126839418706,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+  ],
+  "viewer_from_world_layout": "row-major 4x4, SfM world to three.js y-up viewer",
+  "scene_frame_source": "RGB-D mesh height distribution + median camera up; no plane fitting",
+  "camera_height_world_units": 10.028520856739322,
+  "floor_frame": {
+    "rotation": [
+      [
+        0.9989865325655518,
+        -0.04211739376624705,
+        -0.01587554392751547
+      ],
+      [
+        -1.734723475976807e-18,
+        -0.3527108185598782,
+        0.93573237545295
+      ],
+      [
+        -0.04501008501053491,
+        -0.9347840411630697,
+        -0.3523533576314902
+      ]
+    ],
+    "origin": [
+      0.5017035131129579,
+      9.592602581992828,
+      2.895791605189823
+    ],
+    "metres_per_unit": 0.1495734038377132,
+    "formula": "floor = (world - origin) @ rotation.T * metres_per_unit"
+  },
+  "splat": {
+    "url": "scene.sog",
+    "bytes": 59508,
+    "count": 3704,
+    "source_ply_bytes": 920121,
+    "sh_bands": 3
+  },
+  "video": {
+    "url": "capture.mp4",
+    "bytes": 2268087,
+    "width": 348,
+    "height": 630,
+    "fps": 30.0,
+    "duration_s": 29.96666666666667
+  },
+  "poster": "poster.jpg",
+  "poses": {
+    "url": "poses.json",
+    "count": 32
+  },
+  "start_t": 0.03333333333333333,
+  "minimap": {
+    "url": "minimap.png",
+    "width": 66,
+    "height": 60,
+    "x": [
+      -2.819974105469672,
+      1.5800258945303287
+    ],
+    "z": [
+      -2.8336487485347703,
+      1.1663512514652297
+    ]
+  },
+  "walkable": {
+    "url": "walkable.png",
+    "width": 66,
+    "height": 60,
+    "x": [
+      -2.819974105469672,
+      1.5800258945303287
+    ],
+    "z": [
+      -2.8336487485347703,
+      1.1663512514652297
+    ],
+    "y": [
+      0.25,
+      1.6
+    ],
+    "share": 0.07626262626262627
+  },
+  "bounds": {
+    "min": [
+      -2.4866407721363384,
+      -0.8182622872998505,
+      -2.416168507360668
+    ],
+    "max": [
+      1.1657217730240583,
+      2.64592787527814,
+      0.8330179181318963
+    ]
+  },
+  "mesh": {
+    "url": "mesh_web.glb",
+    "frame": "floor frame, metres, z up",
+    "faces": 443816
+  },
+  "nav": {
+    "url": "nav_bundle.json"
+  }
+}

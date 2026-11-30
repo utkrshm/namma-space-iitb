@@ -1,0 +1,13 @@
+.venv/
+weights/
+checkpoints/
+model-code/
+node_modules/
+*.egg-info/
+dist/
+outputs/
+data/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]

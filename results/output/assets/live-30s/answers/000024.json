@@ -1,0 +1,37 @@
+{
+  "zone": "residential bedroom",
+  "sign_text": null,
+  "objects": [
+    "desk",
+    "chair",
+    "window",
+    "bed"
+  ],
+  "detections": [
+    {
+      "category": "desk",
+      "bbox": [
+        0,
+        638,
+        347,
+        998
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "wooden desk surface"
+    },
+    {
+      "category": "chair",
+      "bbox": [
+        240,
+        710,
+        610,
+        998
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "black chair with towel"
+    }
+  ],
+  "raw": "```json\n{\"zone\":\"residential bedroom\", \"sign_text\":null, \"objects\":[\"desk\", \"chair\", \"window\", \"bed\"], \"detections\":[{\"category\":\"desk\", \"bbox\":[0,638,347,998], \"text\":null, \"confidence\":\"high\", \"evidence\":\"wooden desk surface\"}, {\"category\":\"chair\", \"bbox\":[240,710,610,998], \"text\":null, \"confidence\":\"high\", \"evidence\":\"black chair with towel\"}]}\n```"
+}

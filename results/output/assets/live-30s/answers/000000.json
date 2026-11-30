@@ -1,0 +1,39 @@
+{
+  "zone": "bedroom",
+  "sign_text": null,
+  "objects": [
+    "bed",
+    "desk",
+    "shelves",
+    "laptop",
+    "bucket",
+    "shoes"
+  ],
+  "detections": [
+    {
+      "category": "bed",
+      "bbox": [
+        0,
+        436,
+        997,
+        987
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "black mattress"
+    },
+    {
+      "category": "desk",
+      "bbox": [
+        0,
+        360,
+        300,
+        500
+      ],
+      "text": null,
+      "confidence": "high",
+      "evidence": "wooden surface"
+    }
+  ],
+  "raw": "```json\n{\"zone\":\"bedroom\", \"sign_text\":null, \"objects\":[\"bed\", \"desk\", \"shelves\", \"laptop\", \"bucket\", \"shoes\"], \"detections\":[{\"category\":\"bed\", \"bbox\":[0,436,997,987], \"text\":null, \"confidence\":\"high\", \"evidence\":\"black mattress\"}, {\"category\":\"desk\", \"bbox\":[0,360,300,500], \"text\":null, \"confidence\":\"high\", \"evidence\":\"wooden surface\"}]}\n```"
+}

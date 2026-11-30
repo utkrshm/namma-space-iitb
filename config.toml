@@ -1,0 +1,112 @@
+# One configuration for all seven stages. Paths are relative to this file.
+# Run: uv run python main.py --video /absolute/path/capture.mp4
+# Run a single stage: uv run python main.py --stage depth
+# Optional live limit: --timeout 3600 (seconds per stage; never stored here).
+
+[scene]
+id = "scene"                    # Safe output directory name under output_dir.
+title = "Digital twin"          # Displayed in the final viewer scene index.
+output_dir = "outputs"
+
+[ingest]
+analysis_long_side = 480
+max_long_side = 1280
+max_frames = 1000
+motion_step = 0.035              # Accumulated optical flow / image diagonal.
+max_gap_s = 0.75                 # Slow/stationary portions still receive frames.
+min_relative_sharpness = 0.6
+jpeg_quality = 95
+
+[sfm]
+camera_model = "OPENCV"
+mapper = "global"               # Alternative: "incremental"; donor retry logic retained.
+descriptor_model = "facebook/dinov2-base"  # HF ID or local pretrained model directory.
+feature_long_side = 1600
+max_keypoints = 4096
+sequential_window = 8
+retrieval_top_k = 10
+loop_check = true
+
+[depth]
+max_long_side = 640
+metres_per_unit = 1.0            # Explicit scale assumption; monocular SfM has no metric scale.
+sources = 7
+min_angle_deg = 1.0
+max_angle_deg = 45.0
+min_support = 32
+silica_resolution = 768
+silica_threshold = 0.5
+reflective_fill_radius = 16
+seed = 42
+
+[models]
+# Empty selects the model registry populated by setup.sh. Nonempty local paths
+# override each actual module's code/weights; there are no fallback fake models.
+da2_weights = ""
+mvsa_repo = ""
+mvsa_weights = ""
+silica_weights = ""
+
+[training]
+mode = "single"                 # One full-scene model (default).
+gaussian_count = 1500000         # Maximum initialized/trained Gaussians, not a guaranteed count.
+steps = 30000
+depth_weight = 0.06
+normal_weight = 0.0              # Only supported value; nonzero normal supervision is rejected.
+sh_degree = 3
+resolution = 1.0                # <=1: image scale; >1: maximum image long side in pixels.
+mcmc_relocation = false
+
+# Optional large-capture workflow: set mode="blocks" OR blocks.enabled=true.
+# Cameras are spatially balanced into count blocks (count=0 derives ceil(views/max_images));
+# overlap cameras support block boundaries. Each block uses original RGB and selected depth,
+# then camera-visibility ownership filters its Gaussians before concatenation. The merged
+# model is capped by joint.gaussian_count and fine-tuned across the full scene for joint.steps.
+# blocks.steps and blocks.gaussian_count override per-block settings. When omitted, steps
+# uses training.steps and each block's cap is training.gaussian_count / block count (integer
+# division); it does NOT inherit the full-scene cap. The cap is a maximum, not a promise
+# that a block or final model will contain that many Gaussians.
+[training.blocks]
+enabled = false
+count = 0
+max_images = 80
+# steps = 15000
+# gaussian_count = 300000
+# overlap = 0.2                  # Additional cameras observing >=20% of a block's points.
+
+# Joint full-scene fine-tuning only runs in block mode; ignored in single mode.
+# gaussian_count is the maximum merged model size before joint fine-tuning.
+[training.joint]
+steps = 10000
+# gaussian_count = 1500000
+
+[geometry]
+voxel_size = 0.02
+truncation = 0.08
+max_depth = 20.0
+frame_stride = 1
+min_confidence = 0.05
+# Maximum exported mesh triangles; excess TSDF triangles are quadric-decimated.
+max_triangles = 1000000
+
+[labeling]
+model = "Qwen/Qwen3.5-4B"        # HF ID or local pretrained model directory.
+four_bit = true
+long_side = 1024
+frame_stride = 1
+max_new_tokens = 1536
+dedup_radius_m = 0.45
+# Appended verbatim to the labeling prompt; put direct scene-specific directions
+# here, e.g. "Name lab entrances by visible signage; do not infer hidden rooms."
+special_instructions = ""
+
+[bundle]
+nav_cell = 0.1
+sog_device = "cpu"
+sog_max_sh = 3
+# Optional local overrides used by the bundle/export modules:
+# node_modules_dir = "node_modules"
+
+[runtime]
+device = "cuda"
+resume = true                    # Reuse only hash-validated artifacts and inputs.
