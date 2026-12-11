@@ -294,6 +294,32 @@ def test_dense_points_back_project_depth_maps_onto_the_floor(tmp_path):
     assert np.percentile(np.abs(cloud[:, 2]), 95) < 0.01
 
 
+def test_dense_points_ignores_nonfinite_and_nonpositive_depth(tmp_path):
+    (tmp_path / "depth" / "mvs").mkdir(parents=True)
+    depth = np.array([[1.0, np.nan], [np.inf, -1.0]], dtype=np.float32)
+    np.save(tmp_path / "depth" / "mvs" / "frame.npy", depth)
+    camera = _walk(np.random.default_rng(31), 1, ((1, 2), (1, 2)))[0]
+    solution = Solution(
+        [camera], [tmp_path / "frame.jpg"], np.zeros((0, 3)), np.zeros((0, 3)), [], [{}]
+    )
+
+    cloud = dense_points(tmp_path, solution, stride=1)
+
+    assert cloud.shape == (1, 3)
+    assert np.isfinite(cloud).all()
+
+
+def test_dense_points_returns_none_when_every_sampled_depth_is_invalid(tmp_path):
+    (tmp_path / "depth" / "mvs").mkdir(parents=True)
+    np.save(tmp_path / "depth" / "mvs" / "frame.npy", np.array([[np.nan, 0.0], [-1.0, np.inf]]))
+    camera = _walk(np.random.default_rng(32), 1, ((1, 2), (1, 2)))[0]
+    solution = Solution(
+        [camera], [tmp_path / "frame.jpg"], np.zeros((0, 3)), np.zeros((0, 3)), [], [{}]
+    )
+
+    assert dense_points(tmp_path, solution, stride=1) is None
+
+
 def test_scale_from_the_camera_height_prior_and_extra_votes(tmp_path):
     result = estimate_scale(3.0)
     assert math.isclose(result["metres_per_unit"], 0.5) and math.isclose(

@@ -28,6 +28,18 @@ import numpy as np
 import torch
 
 
+def depth_for_storage(depth: np.ndarray, unit: float) -> tuple[np.ndarray, int, int]:
+    """Convert depth to SfM units, zeroing values that float16 cannot represent."""
+    converted = np.asarray(depth, dtype=np.float64) / unit
+    valid = np.isfinite(converted) & (converted > 0)
+    out_of_range = valid & (converted > np.finfo(np.float16).max)
+    invalid = ~np.isfinite(converted) | (converted <= 0)
+    stored = np.zeros(converted.shape, dtype=np.float16)
+    keep = valid & ~out_of_range
+    stored[keep] = converted[keep].astype(np.float16)
+    return stored, int(invalid.sum()), int(out_of_range.sum())
+
+
 def load_model(repo: str, weights: str):
     sys.path.insert(0, repo)
     sys.path.insert(0, repo + "/src")
@@ -90,8 +102,16 @@ def main() -> None:
     for index, stem in enumerate(stems):
         sources = [int(s) for s in job["sources"][index] if s >= 0]
         if len(sources) < 2:
-            np.save(out / f"{stem}.npy", np.zeros((rows, columns), np.float16))
-            report[stem] = {"measured": 0.0, "sources": len(sources)}
+            saved = np.zeros((rows, columns), np.float16)
+            np.save(out / f"{stem}.npy", saved)
+            report[stem] = {
+                "measured": float((saved > 0).mean()),
+                "sources": len(sources),
+                "source_missing": True,
+                "invalid": 0,
+                "out_of_range": 0,
+            }
+            print(f"{stem}: fewer than two sources; saved zero depth", flush=True)
             continue
         height, width = image(index).shape[:2]
         scale = args.long_side / max(height, width)
@@ -108,10 +128,22 @@ def main() -> None:
                 device="cuda",
             )
         depth = output["depth_masked"].float().cpu().numpy()
-        depth = np.nan_to_num(depth, nan=0.0, posinf=0.0, neginf=0.0)
-        depth = cv2.resize(depth, (columns, rows), interpolation=cv2.INTER_NEAREST) / unit
-        np.save(out / f"{stem}.npy", depth.astype(np.float16))
-        report[stem] = {"measured": float((depth > 0).mean()), "sources": len(sources)}
+        depth = cv2.resize(depth, (columns, rows), interpolation=cv2.INTER_NEAREST)
+        saved, invalid_count, out_of_range_count = depth_for_storage(depth, unit)
+        np.save(out / f"{stem}.npy", saved)
+        report[stem] = {
+            "measured": float((saved > 0).mean()),
+            "sources": len(sources),
+            "source_missing": False,
+            "invalid": invalid_count,
+            "out_of_range": out_of_range_count,
+        }
+        if invalid_count or out_of_range_count:
+            print(
+                f"WARNING {stem}: zeroed {invalid_count} invalid and "
+                f"{out_of_range_count} float16 out-of-range depths",
+                flush=True,
+            )
         if index % 50 == 0:
             print(f"{index}/{len(stems)} {time.perf_counter() - started:.0f}s", flush=True)
 

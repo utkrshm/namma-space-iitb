@@ -275,6 +275,16 @@ class SplatConfig:
     refine_stop: int = 25_000
     refine_every: int = 100
     min_opacity: float = 0.005
+    # Optional joint-run diagnostics. Masks are per-frame .npy boolean images, aligned
+    # to image_paths; references remain priors, not ground truth.
+    joint_diagnostics: bool = False
+    wall_mask_dir: str = ""
+    wall_roi_associations: str = ""
+    wall_diagnostics_every: int = 500
+    wall_depth_weight: float | None = None
+    wall_normal_weight: float | None = None
+    # In block training this switch applies only to the joint fine-tuning run.
+    disable_refinement_relocation: bool = False
     max_scale_fraction: float = 0.1
     # Gaussians wider than this share of the image are relocated, unless they sit on the
     # depth prior's surface (within screen_keep_depth, relative): a near door leaf needs

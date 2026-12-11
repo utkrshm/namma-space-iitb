@@ -14,6 +14,46 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 25-11-26 00:00:00 IST — Coffee Room floor: reference-depth and evidence-based SfM
+
+- **Status:** adopted; work in progress on the existing `r2/world-planes` worktree
+  (`/home/utkarsh/r2-wt/planes`). Verification is pending; this entry does not claim
+  implementation or completion.
+- **User's exact requested task:** “Coffee Room floor task”.
+- **Decision:** investigate and address the Coffee Room floor task at reference-depth,
+  falling back to WP2 depth fusion if reference-depth is unavailable. Do not do
+  inpainting or splat training. Separate supplied SfM from evidence-based SfM in a
+  controlled comparison; describe the supplied input as a reference, not as independent
+  ground truth. Keep provenance and evaluation evidence explicit.
+- **Rationale and trade-offs:** a supplied reference can guide a controlled comparison,
+  but agreement with it cannot independently establish correctness. The WP2 fallback
+  preserves a usable depth source if reference-depth is not available. Excluding
+  inpainting and splat training keeps this task focused on floor geometry and its SfM
+  evidence.
+- **Affected components:** Coffee Room floor/SfM investigation in the existing WP3a
+  worktree; no other scope is authorized by this task.
+- **Implementation steps:** establish whether reference-depth is available; use it, or
+  WP2 fused depth as fallback; assess supplied and evidence-based SfM separately under
+  controlled conditions; record inputs and results. Do not inpaint or train a splat.
+- **Completion criteria:** report the chosen depth source, the controlled comparison and
+  its evidence/provenance, with verification explicitly recorded. Until those checks are
+  performed, work remains in progress and verification pending.
+
+## 27-11-26 — Trajectory filter: remove only the 30-linked-point cutoff
+
+- **Status:** clarified scope; no run restarted and no previous artifacts changed.
+- **Decision:** remove only the hard cutoff that excludes a component when it has
+  fewer than 30 linked points. Preserve the original continuity-based exclusion for
+  isolated components on timestamped video. The experimental `all_registered` policy
+  now removes that cutoff; its name is historical and potentially misleading because
+  it does not disable the isolated-component continuity exclusion.
+- **Applicability and observed data:** continuity is not executed for the 3DRef image
+  folder because its images have no timestamps. In New Home, the actual loader goes
+  from 991 registered items to 968 after excluding 23 isolated items.
+- **Rationale:** the requested correction is limited to the 30-linked-point hard
+  cutoff, not a change to continuity filtering or a policy to admit isolated points.
+- **Execution state:** no run was restarted; prior outputs/artifacts remain unchanged.
+
 ## 13-11-26 08:45:52 IST — WP3b: a surface model for 3DGS training (`splat/surface.py`)
 
 - **Status:** adopted on `r2/surface` as switches, all off by default; the recommended

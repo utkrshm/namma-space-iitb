@@ -2,9 +2,27 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `04-11-26 05:06:30 IST`
+**Last updated:** `27-11-26`
 
 ## Current Focus
+
+**Trajectory-filter correction (27-11-26):** clarified scope is to remove only the
+hard cutoff for components with fewer than 30 linked points. Preserve the original
+continuity-based exclusion of isolated components on timestamped video. Experimental
+`all_registered` is the historical policy name and can mislead: this policy removes the
+30-linked-point cutoff but does not disable isolated-component continuity filtering.
+Continuity does not run for the timestamp-free 3DRef image folder. For New Home, the
+actual loader changes 991 registered items to 968, excluding 23 isolated items. No run
+was restarted and no previous artifacts were changed. See the latest [PLANS.md](PLANS.md)
+entry.
+
+**Coffee Room floor task (25-11-26, existing WP3a worktree `r2/world-planes`):**
+work in progress; verification pending. The requested scope is the Coffee Room floor
+task, using reference-depth if available and WP2 depth fusion as fallback. Do not do
+inpainting or splat training. Compare supplied SfM and evidence-based SfM in a controlled
+way, retaining input provenance. The supplied reference is not independent ground truth,
+so agreement with it alone is not verification. No completion is claimed; see the latest
+[PLANS.md](PLANS.md) entry.
 
 **Round 2 WP1 (12-11-26 19:00 IST, branch `r2/floor-scale`):** the floor is now the
 lowest real surface (`spacegen.floor`), not the bed top: camera height ×1.62 on

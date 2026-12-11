@@ -466,7 +466,17 @@ def estimate_floor(
     camera_to_world = np.asarray(camera_to_world, dtype=np.float64)
     centres = camera_to_world[:, :3, 3]
     points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    dense = np.zeros((0, 3)) if dense is None else np.asarray(dense, dtype=np.float64)
+    points_finite = np.isfinite(points).all(axis=1)
+    points = points[points_finite]
+    if tracks is not None:
+        tracks = np.asarray(tracks, dtype=np.float64)[points_finite]
+    dense = (
+        np.zeros((0, 3))
+        if dense is None
+        else np.asarray(dense, dtype=np.float64).reshape(-1, 3)
+    )
+    dense_finite = np.isfinite(dense).all(axis=1)
+    dense = dense[dense_finite]
     everything = np.vstack((points, dense))
     is_dense = np.r_[np.zeros(len(points), bool), np.ones(len(dense), bool)]
     tracks_all = None
@@ -499,6 +509,8 @@ def estimate_floor(
         "min_support": result["min_support"],
         "sfm_points": len(points),
         "dense_points": len(dense),
+        "nonfinite_sfm_points": int((~points_finite).sum()),
+        "nonfinite_dense_points": int((~dense_finite).sum()),
         "layers": [_layer_summary(layer) for layer in result["measured"]],
         "floor_layer": result["chosen"],
         "multi_level": result["multi_level"],
@@ -579,13 +591,16 @@ def dense_points(run, solution, frames: int = 48, stride: int = 6, limit: int = 
 
         rows, columns = np.mgrid[0 : depth.shape[0] : stride, 0 : depth.shape[1] : stride]
         z = depth[rows, columns].ravel()
-        keep = z > 0
+        keep = np.isfinite(z) & (z > 0)
         camera = solution.cameras[index].resized(depth.shape[1], depth.shape[0])
         k = camera.intrinsics
         x = (columns.ravel()[keep] - k[0, 2]) / k[0, 0] * z[keep]
         y = (rows.ravel()[keep] - k[1, 2]) / k[1, 1] * z[keep]
         to_world = camera.camera_to_world
-        clouds.append(np.c_[x, y, z[keep]] @ to_world[:3, :3].T + to_world[:3, 3])
+        world = np.c_[x, y, z[keep]] @ to_world[:3, :3].T + to_world[:3, 3]
+        world = world[np.isfinite(world).all(axis=1)]
+        if len(world):
+            clouds.append(world)
     if not clouds:
         return None
 

@@ -161,6 +161,34 @@ def visibility_owner(
     return np.concatenate(owners) if owners else np.zeros(0, int)
 
 
+def _block_splat_config(config):
+    """Joint-run interventions must not change the independently trained blocks."""
+    return replace(config, joint_diagnostics=False, disable_refinement_relocation=False)
+
+
+def _joint_splat_config(config, finetune_steps):
+    """Preserve the baseline joint schedule; optional weights affect only the joint run."""
+    depth = config.wall_depth_weight
+    depth = config.depth_prior_weight_final if depth is None else depth
+    normal = config.wall_normal_weight
+    normal = config.normal_prior_weight if normal is None else normal
+    return replace(
+        config,
+        steps=finetune_steps,
+        resolution_schedule=((0, 1),),
+        sh_interval=1,
+        means_lr=config.means_lr * 0.25,
+        refine_start=200,
+        refine_stop=int(finetune_steps * 0.8),
+        max_gaussians=0,
+        pose_start_step=0,
+        depth_prior_weight=depth,
+        depth_prior_weight_final=depth,
+        normal_prior_weight=normal,
+        evaluate_every=10**9,
+    )
+
+
 def train_in_blocks(
     solution: Solution,
     output: Path,
@@ -200,7 +228,7 @@ def train_in_blocks(
             solution.points[list(points)],
             solution.colors[list(points)],
             folder / str(number),
-            config.splat,
+            _block_splat_config(config.splat),
             depth_dir=depth_dir,
             train_indices=block["cameras"],
             val_indices=block_val,
@@ -234,21 +262,7 @@ def train_in_blocks(
         del parts
         torch.cuda.empty_cache()
 
-    joint = replace(
-        config.splat,
-        steps=config.partition.finetune_steps,
-        resolution_schedule=((0, 1),),
-        sh_interval=1,
-        means_lr=config.splat.means_lr * 0.25,
-        refine_start=200,
-        refine_stop=int(config.partition.finetune_steps * 0.8),
-        max_gaussians=0,  # keep the merged count
-        pose_start_step=0,
-        # Keep the depth prior at its final weight: without it the joint fine-tune of a
-        # large capture lets blank walls bend again (new home trained this way).
-        depth_prior_weight=config.splat.depth_prior_weight_final,
-        evaluate_every=10**9,
-    )
+    joint = _joint_splat_config(config.splat, config.partition.finetune_steps)
     metrics = train_splat(
         solution.cameras,
         solution.image_paths,

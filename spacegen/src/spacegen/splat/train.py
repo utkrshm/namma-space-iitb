@@ -81,6 +81,214 @@ def psnr(a: torch.Tensor, b: torch.Tensor) -> float:
     return float(-10 * torch.log10((a - b).square().mean().clamp_min(1e-12)))
 
 
+def wall_metric_errors(rendered_depth, alpha, reference_depth, mask) -> dict:
+    """Wall-region metrics; depth is in SfM units and reference is a prior, not truth."""
+    valid_reference = torch.isfinite(reference_depth) & (reference_depth > 0)
+    wall = mask.bool()
+    count = int(wall.sum())
+    visible = wall & valid_reference & torch.isfinite(rendered_depth) & (rendered_depth > 0)
+    visible &= torch.isfinite(alpha) & (alpha > 0.5)
+    valid_count = int(visible.sum())
+    return {
+        "mask_pixels": count,
+        "alpha_finite_pixels": int((wall & torch.isfinite(alpha)).sum()),
+        "valid_pixels": valid_count,
+        "coverage": valid_count / count if count else None,
+        "rendered_alpha_mean": (
+            float(alpha[wall & torch.isfinite(alpha)].mean())
+            if (wall & torch.isfinite(alpha)).any()
+            else None
+        ),
+        "depth_mae_sfm_units": (
+            float(
+                (rendered_depth[visible].double() - reference_depth[visible].double()).abs().mean()
+            )
+            if valid_count
+            else None
+        ),
+    }
+
+
+def wall_regions(config, paths):
+    """Map image indices to conservative normalized rectangles or explicit mask files."""
+    regions = {}
+    if config.wall_roi_associations:
+        data = json.loads(Path(config.wall_roi_associations).read_text())
+        by_stem = {
+            entry["stem"]: entry["wall_roi_xyxy_normalized"]
+            for entry in data["frames"]
+            if entry.get("wall_roi_xyxy_normalized") is not None
+        }
+        regions.update({i: by_stem[p.stem] for i, p in enumerate(paths) if p.stem in by_stem})
+    if config.wall_mask_dir:
+        folder = Path(config.wall_mask_dir)
+        if not folder.is_dir():
+            raise ValueError(f"wall mask directory not found: {folder}")
+        regions.update(
+            {
+                i: folder / (p.stem + ".npy")
+                for i, p in enumerate(paths)
+                if (folder / (p.stem + ".npy")).exists()
+            }
+        )
+    return regions
+
+
+def wall_mask(region, height, width, device):
+    if isinstance(region, Path):
+        array = np.load(region, allow_pickle=False)
+        if array.ndim != 2:
+            raise ValueError(f"wall mask must be 2D: {region}")
+        mask = torch.as_tensor(array.astype(bool), device=device)[None, None].float()
+        return F.interpolate(mask, size=(height, width), mode="nearest")[0, 0].bool()
+    x0, y0, x1, y1 = region
+    if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
+        raise ValueError(f"invalid normalized wall rectangle: {region}")
+    ys = (torch.arange(height, device=device) + 0.5) / height
+    xs = (torch.arange(width, device=device) + 0.5) / width
+    return (ys[:, None] >= y0) & (ys[:, None] < y1) & (xs[None, :] >= x0) & (xs[None, :] < x1)
+
+
+def wall_normal_metrics(depth, reference, alpha, mask, k):
+    """Camera-facing depth normals, absolute component error, five-pixel valid stencil."""
+    valid = mask & torch.isfinite(depth) & (depth > 0) & torch.isfinite(reference) & (reference > 0)
+    valid &= torch.isfinite(alpha) & (alpha > 0.5)
+    stencil = torch.zeros_like(valid)
+    stencil[1:-1, 1:-1] = (
+        valid[1:-1, 1:-1] & valid[:-2, 1:-1] & valid[2:, 1:-1] & valid[1:-1, :-2] & valid[1:-1, 2:]
+    )
+    a = depth_normals(torch.nan_to_num(depth, nan=0, posinf=0, neginf=0), k)
+    b = depth_normals(torch.nan_to_num(reference, nan=0, posinf=0, neginf=0), k)
+    stencil &= (a.norm(dim=-1) > 0.5) & (b.norm(dim=-1) > 0.5)
+    count = int(stencil.sum())
+    return {
+        "normal_valid_pixels": count,
+        "normal_mae_components": float((a[stencil] - b[stencil]).abs().mean()) if count else None,
+    }
+
+
+def wall_primitive_selection(means, world_to_camera, k, mask, depth, reference, alpha):
+    """Centers in ROI and within 5% of both expected rendered depth and prior.
+
+    This is an approximate depth-occlusion filter, not rasterizer contribution or identity.
+    It misses large splats whose centers lie outside the ROI and can include blended layers.
+    """
+    h, w = mask.shape
+    xyz = means @ world_to_camera[:3, :3].T + world_to_camera[:3, 3]
+    z = xyz[:, 2]
+    safe_z = torch.where(z > 0, z, torch.ones_like(z))
+    u = torch.round(k[0, 0] * xyz[:, 0] / safe_z + k[0, 2]).long()
+    v = torch.round(k[1, 1] * xyz[:, 1] / safe_z + k[1, 2]).long()
+    inside = torch.isfinite(xyz).all(dim=1) & (z > 0) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+    u, v = u.clamp(0, w - 1), v.clamp(0, h - 1)
+    d, r, a = depth[v, u], reference[v, u], alpha[v, u]
+    return (
+        inside
+        & mask[v, u]
+        & torch.isfinite(d)
+        & torch.isfinite(r)
+        & (r > 0)
+        & torch.isfinite(a)
+        & (a > 0.5)
+        & ((z - d).abs() <= 0.05 * d)
+        & ((z - r).abs() <= 0.05 * r)
+    )
+
+
+@torch.no_grad()
+def record_wall_diagnostics(
+    step, model, cameras, paths, priors, regions, corrections, train_indices, config, output
+):
+    """Render each annotated camera sequentially, normally at the loaded prior grid."""
+    rows = []
+    selected = torch.zeros(model.count, dtype=torch.bool, device=model.device)
+    for index, region in regions.items():
+        prior = priors.get(index, model.device) if priors is not None else None
+        has_prior = prior is not None and prior.metric is not None
+        if has_prior:
+            h, w = prior.metric.shape
+        else:
+            source = cameras[index]
+            scale = min(1, 478 / max(source.width, source.height))
+            w, h = max(1, round(source.width * scale)), max(1, round(source.height * scale))
+        camera = cameras[index].resized(w, h)
+        k = torch.tensor(camera.intrinsics, dtype=torch.float32, device=model.device)
+        pose = torch.tensor(camera.camera_to_world, dtype=torch.float32, device=model.device)
+        if config.pose_refinement and index in train_indices and step >= config.pose_start_step:
+            pose = corrections.camera_to_world(index, pose)
+        view = torch.linalg.inv(pose)
+        _, depth, alpha, _ = render(model, view, k, w, h, mode=config.rasterize_mode)
+        if has_prior:
+            inverse = prior.metric
+            reference = torch.where(
+                torch.isfinite(inverse) & (inverse > 0), inverse.clamp_min(1e-12).reciprocal(), 0
+            )
+        else:
+            reference = torch.zeros_like(depth)
+        mask = wall_mask(region, h, w, model.device)
+        picked = wall_primitive_selection(
+            model.params["means"], view, k, mask, depth, reference, alpha
+        )
+        selected |= picked
+        opacities = model.params["opacities"].sigmoid()[picked]
+        opacities = opacities[torch.isfinite(opacities)]
+        row = {
+            "camera": camera.name,
+            "image": str(paths[index]),
+            "status": "ok" if has_prior else "missing_metric_prior",
+            "camera_pose": "refined_train"
+            if config.pose_refinement and index in train_indices and step >= config.pose_start_step
+            else "solved",
+            "width": w,
+            "height": h,
+            "mask_fraction_image": float(mask.float().mean()),
+            **wall_metric_errors(depth, alpha, reference, mask),
+            **wall_normal_metrics(depth, reference, alpha, mask, k),
+            "associated_primitives": int(picked.sum()) if has_prior else None,
+            "associated_opacity_finite_count": int(opacities.numel()),
+            "associated_intrinsic_opacity_mean": float(opacities.mean())
+            if opacities.numel()
+            else None,
+        }
+        rows.append(row)
+    opacity = model.params["opacities"].sigmoid()[selected]
+    opacity = opacity[torch.isfinite(opacity)]
+
+    def weighted(key, count_key):
+        samples = sum(row.get(count_key, 0) for row in rows if row.get(key) is not None)
+        value = (
+            sum(row[key] * row[count_key] for row in rows if row.get(key) is not None) / samples
+            if samples
+            else None
+        )
+        return {"samples": samples, "mean": value}
+
+    report = {
+        "step": step,
+        "roi": "conservative annotated ROI, not full wall",
+        "reference": "loaded composite depth prior in SfM units, not ground truth",
+        "normal_reference": "camera-facing normals of composite depth prior; component MAE",
+        "primitive_mapping": (
+            "center in ROI and within 5% of rendered expected depth and prior; "
+            "approximate occlusion, not contribution or identity"
+        ),
+        "views": rows,
+        "pixel_weighted_alpha": weighted("rendered_alpha_mean", "alpha_finite_pixels"),
+        "pixel_weighted_depth_mae_sfm": weighted("depth_mae_sfm_units", "valid_pixels"),
+        "pixel_weighted_normal_mae_components": weighted(
+            "normal_mae_components", "normal_valid_pixels"
+        ),
+        "unique_associated_primitives": int(selected.sum()),
+        "associated_scope": "union of cameras with metric priors; missing priors excluded",
+        "unique_associated_opacity_finite_count": int(opacity.numel()),
+        "unique_associated_intrinsic_opacity_mean": float(opacity.mean())
+        if opacity.numel()
+        else None,
+    }
+    with (output / "wall_metrics.jsonl").open("a") as stream:
+        stream.write(json.dumps(report, allow_nan=False) + "\n")
+
+
 def rotation_6d(value: torch.Tensor) -> torch.Tensor:
     a, b = value[..., :3], value[..., 3:]
     x = F.normalize(a, dim=-1)
@@ -240,6 +448,57 @@ class Prior(typing.NamedTuple):
     planar: torch.Tensor | None
     confidence: torch.Tensor | None = None
     normal_inverse: torch.Tensor | None = None
+
+
+class RefinementStrategy:
+    """MCMC adapter that can suppress relocation while retaining its noise update."""
+
+    def __init__(self, strategy, relocation_enabled: bool):
+        self.strategy = strategy
+        self.relocation_enabled = relocation_enabled
+        self.last = {"relocated": 0, "added": 0}
+
+    def __getattr__(self, name):
+        return getattr(self.strategy, name)
+
+    def step_post_backward(self, params, optimizers, state, step, info, lr):
+        self.last = {"relocated": 0, "added": 0}
+        original_relocate = self.strategy._relocate_gs
+        original_add = self.strategy._add_new_gs
+
+        def relocate(*args, **kwargs):
+            count = original_relocate(*args, **kwargs) if self.relocation_enabled else 0
+            self.last["relocated"] = int(count)
+            return count
+
+        def add(*args, **kwargs):
+            count = original_add(*args, **kwargs)
+            self.last["added"] = int(count)
+            return count
+
+        self.strategy._relocate_gs = relocate
+        self.strategy._add_new_gs = add
+        try:
+            self.strategy.step_post_backward(params, optimizers, state, step, info, lr)
+        finally:
+            self.strategy._relocate_gs = original_relocate
+            self.strategy._add_new_gs = original_add
+
+
+def reset_diagnostic_logs(output: Path, first: int) -> None:
+    """Remove stale rows on a fresh start or after the restored checkpoint."""
+    for path in (
+        output / "wall_metrics.jsonl",
+        output / "refinement.jsonl",
+        output / "screen_size.jsonl",
+    ):
+        if not first:
+            path.unlink(missing_ok=True)
+        elif path.exists():
+            rows = [
+                line for line in path.read_text().splitlines() if json.loads(line)["step"] < first
+            ]
+            path.write_text("".join(line + "\n" for line in rows))
 
 
 class Priors:
@@ -828,6 +1087,11 @@ def train_splat(
         if depth_dir and config.depth_prior_weight > 0
         else None
     )
+    diagnostic_priors = priors
+    if config.joint_diagnostics and depth_dir and diagnostic_priors is None:
+        diagnostic_priors = Priors(
+            depth_dir, image_paths, config.planar_prior, masks, fusion_settings(config)
+        )
     prior_decay = config.depth_prior_weight_final / max(config.depth_prior_weight, 1e-12)
 
     rates = {
@@ -850,13 +1114,16 @@ def train_splat(
     colour_optimizer = torch.optim.Adam([corrections.colour_parameter], lr=colour_rate)
     gsplat_grid = corrections.grid is not None and config.bilateral_gsplat
     decay = (config.means_lr_final / config.means_lr) ** (1 / config.steps)
-    strategy = MCMCStrategy(
-        cap_max=max(config.max_gaussians, model.count),
-        noise_lr=config.noise_lr,
-        refine_start_iter=config.refine_start,
-        refine_stop_iter=config.refine_stop,
-        refine_every=config.refine_every,
-        min_opacity=config.min_opacity,
+    strategy = RefinementStrategy(
+        MCMCStrategy(
+            cap_max=max(config.max_gaussians, model.count),
+            noise_lr=config.noise_lr,
+            refine_start_iter=config.refine_start,
+            refine_stop_iter=config.refine_stop,
+            refine_every=config.refine_every,
+            min_opacity=config.min_opacity,
+        ),
+        relocation_enabled=not config.disable_refinement_relocation,
     )
     strategy.check_sanity(model.params, optimizers)
     state = strategy.initialize_state()
@@ -902,6 +1169,23 @@ def train_splat(
     elif log_path.exists():
         rows = [r for r in log_path.read_text().splitlines() if json.loads(r)["step"] < first]
         log_path.write_text("".join(row + "\n" for row in rows))
+    regions = wall_regions(config, image_paths) if config.joint_diagnostics else {}
+    if config.joint_diagnostics:
+        if config.wall_diagnostics_every <= 0:
+            raise ValueError("wall_diagnostics_every must be positive")
+        if (config.wall_roi_associations or config.wall_mask_dir) and not regions:
+            raise ValueError("no wall ROI matches the training camera image paths")
+        if config.wall_roi_associations:
+            association = json.loads(Path(config.wall_roi_associations).read_text())
+            annotated = {
+                f["stem"]
+                for f in association["frames"]
+                if f.get("wall_roi_xyxy_normalized") is not None
+            }
+            missing = sorted(annotated - {p.stem for p in image_paths})
+            if missing:
+                log(f"wall diagnostics: annotated cameras absent from solution: {missing}")
+        reset_diagnostic_logs(output, first)
     started = time.perf_counter()
     for step in range(first, config.steps):
         if not order:
@@ -999,9 +1283,32 @@ def train_splat(
         colour_optimizer.zero_grad(set_to_none=True)
         with torch.no_grad():
             model.params["scales"].clamp_(max=math.log(config.max_scale_fraction * extent))
-        _prune_screen_size(model, config, info, step, width, height, prior)
+        screen_event = _prune_screen_size(model, config, info, step, width, height, prior)
+        if screen_event is not None:
+            screen_event.update(
+                step=step,
+                camera=camera.name,
+                width=width,
+                height=height,
+                timing="after optimizer and scale clamp, before carving and MCMC",
+                geometry_source=(
+                    "radii and projected centers from the pre-optimizer training render"
+                ),
+                semantics=(
+                    "opacity set below threshold; primitives not removed; no wall attribution"
+                ),
+            )
+            with (output / "screen_size.jsonl").open("a") as stream:
+                stream.write(json.dumps(screen_event, allow_nan=False) + "\n")
         if carver is not None and step >= config.refine_start and step % config.refine_every == 0:
             carver.kill(model, config.min_opacity, rng)
+        refining = (
+            config.refine_start < step < config.refine_stop and step % config.refine_every == 0
+        )
+        if config.joint_diagnostics and refining:
+            refinement_before = model.count
+            opacity_before = model.params["opacities"].detach().sigmoid()
+            dead_before = int((opacity_before <= config.min_opacity).sum())
         strategy.step_post_backward(
             model.params,
             optimizers,
@@ -1012,6 +1319,45 @@ def train_splat(
         )
         for group in optimizers["means"].param_groups:
             group["lr"] *= decay
+
+        if config.joint_diagnostics and refining:
+            opacity_after = model.params["opacities"].detach().sigmoid()
+            dead_after = int((opacity_after <= config.min_opacity).sum())
+            refinement_row = {
+                "step": step,
+                "gaussians_before_strategy": refinement_before,
+                "dead_before_strategy_at_min_opacity": dead_before,
+                "relocated_by_mcmc": strategy.last["relocated"],
+                "removed_by_mcmc": 0,
+                "new_gaussians_by_mcmc": strategy.last["added"],
+                "gaussians_after_strategy": model.count,
+                "dead_after_strategy_at_min_opacity": dead_after,
+                "opacity_sigmoid_mean_intrinsic": (
+                    float(opacity_after.mean()) if torch.isfinite(opacity_after).all() else None
+                ),
+                "relocation_enabled": strategy.relocation_enabled,
+                "index_semantics": "row indices are not stable across MCMC relocation",
+            }
+            with (output / "refinement.jsonl").open("a") as stream:
+                stream.write(json.dumps(refinement_row, allow_nan=False) + "\n")
+
+        if (
+            config.joint_diagnostics
+            and regions
+            and (step % config.wall_diagnostics_every == 0 or step == config.steps - 1)
+        ):
+            record_wall_diagnostics(
+                step,
+                model,
+                cameras,
+                image_paths,
+                diagnostic_priors,
+                regions,
+                corrections,
+                set(train_indices),
+                config,
+                output,
+            )
 
         if step % config.log_every == 0 or step == config.steps - 1:
             if not torch.isfinite(loss):
@@ -1157,7 +1503,7 @@ def surface_losses(model, config: SplatConfig, step, world_to_camera, k, width, 
 
 
 @torch.no_grad()
-def _prune_screen_size(model, config: SplatConfig, info, step, width, height, prior=None) -> None:
+def _prune_screen_size(model, config: SplatConfig, info, step, width, height, prior=None):
     """Hand Gaussians covering a large part of the image to MCMC relocation.
 
     A large splat whose centre lies on the depth prior's surface is kept: a door leaf a
@@ -1188,9 +1534,26 @@ def _prune_screen_size(model, config: SplatConfig, info, step, width, height, pr
             & ((1 / z.clamp_min(1e-6) - found).abs() <= config.screen_keep_depth * found)
         )
         oversize[candidates[on_surface]] = False
+    event = None
+    if config.joint_diagnostics:
+        opacity = model.params["opacities"].sigmoid()
+        selected = int(oversize.sum())
+        newly_dead = int((oversize & (opacity > config.min_opacity)).sum())
+        already_dead = int((oversize & (opacity <= config.min_opacity)).sum())
+        event = {
+            "selected_for_opacity_reset": selected,
+            "newly_below_min_opacity": newly_dead,
+            "already_at_or_below_min_opacity": already_dead,
+            "nonfinite_opacity_before": selected - newly_dead - already_dead,
+            "min_opacity": config.min_opacity,
+            "screen_radius_threshold_pixels": max(
+                config.max_screen_fraction * max(width, height), 64
+            ),
+        }
     if oversize.any():
         dead = math.log(config.min_opacity / 2 / (1 - config.min_opacity / 2))
         model.params["opacities"][oversize] = dead
+    return event
 
 
 def _save(output: Path, model, corrections, step: int, training: dict | None = None) -> None:
