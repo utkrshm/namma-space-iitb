@@ -16,6 +16,14 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 11-12-26 11:03:58 IST — Photo localisation and two-stick mobile controls
+
+- **Status:** Adopted.
+- **Decision:** Add a camera capture flow to the Android twin using the device's calibrated ARCore camera image and intrinsics, and localise that single image with the existing server. Transform its floor-frame camera pose into the viewer, snapping its horizontal location to a walkable cell. Add separate translation and rotation joysticks for the app view.
+- **Rationale and trade-offs:** ARCore supplies actual intrinsics alongside its camera image; an external camera app's thumbnail does not reliably supply calibration. The view placement depends on the existing map and localisation quality, and needs real-phone validation.
+- **Affected components:** Android camera UI and API, app-view JavaScript bridge, viewer controls and mobile styling.
+- **Completion criteria:** Build and unit checks pass; test the viewer controls and localisation placement against the real scene/server where possible, and report device-only checks not run.
+
 ## 24-11-26 14:31:13 IST — Local Gaussian splat viewer
 
 - **Status:** Adopted and implemented.

@@ -2,7 +2,31 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `24-11-26 14:31:13 IST`
+**Last updated:** `11-12-26 10:16:50 IST`
+
+## Vyas Room Android demo
+
+- The local server on `127.0.0.1:8876` now serves Vyas Room from
+  `outputs/arnav/vyas_scenes.json` and `outputs/arnav/vyas_assets/`; the scene has 29 existing
+  POIs and six streaming LOD blocks. The navigation grid and viewer bundle have identical floor
+  transforms, and features for all 393 registered images match the SfM model's keypoint order.
+- In a phone-sized browser simulation the scene loaded, streamed additional blocks, planned a
+  route to the desk and exposed the AR handoff. The server independently returned a desk route.
+  The Nord was not connected; real-device AR tracking, floor-arrow placement and collision
+  accuracy remain unverified. Some POIs have no navigation standing point.
+
+## M Block Android demo
+
+- M Block is the sole/default scene in `outputs/arnav/mblock_scenes.json`. Its 8 existing POIs,
+  nav bundle, splat and floor grid come from `outputs/spacegen/round2/m_block`; generated app
+  assets are in `outputs/arnav/mblock_assets/` with 11 streaming LOD blocks. The regenerated
+  localisation features in `outputs/arnav/mblock_run/` match the SfM model's keypoint order
+  exactly. The scene and nav viewer transforms agree to within 5e-10.
+- Previously, the local app server ran on `127.0.0.1:8876`. The Android emulator was restarted and visually
+  inspected with M Block loaded. A phone-size browser test planned a route to a cabinet and showed
+  the AR handoff; a server smoke test localised a mapped frame with 2,399 inliers. This is not a
+  held-out or real-phone AR test. The desk and window have no reachable standing points, so routing
+  to them remains unavailable. Live AR on the Nord and collision accuracy remain unverified.
 
 ## Local Gaussian viewer
 

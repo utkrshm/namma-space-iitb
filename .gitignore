@@ -12,5 +12,6 @@ wheels/
 # Intermittent folders
 videos/
 data/
+data
 outputs/
 notes/

@@ -444,3 +444,5 @@ The web application presents the visual scene, POI interaction, search and route
 ### Phone navigation: optional AR
 
 The phone-navigation branch represents the optional live-camera AR experience, distinct from mobile web exploration. Localisation connects the phone's current pose to the reconstructed scene so that destination guidance can be placed in the camera view and updated as the user moves.
+
+Round 3 research and a proposed structure (native ARCore app, server-side visual localisation against the SfM map, marker and manual fallbacks): [AR-NAVIGATION.md](AR-NAVIGATION.md). Proposal only, not adopted.

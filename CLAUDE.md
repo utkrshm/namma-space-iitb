@@ -23,7 +23,8 @@ Rules for writing lessons:
 - Make every stage longer than a few minutes resumable, and save every trained tensor in
   checkpoints: a kill while saving must not cost the whole run.
 - Kill a pipeline by its python PID (or process group) and confirm with `pgrep`: killing the
-  wrapper shell left a stale training running for hours with old code.
+  wrapper shell left a stale training running for hours with old code; `pkill -f name` also
+  matches (and kills) the shell whose command line contains `name`.
 - Render under `torch.no_grad()` whenever no gradient is needed: the reflection pass keeps
   its graph and ran Coorg out of GPU memory.
 - Check `nvidia-smi` before ad-hoc GPU renders while a pipeline runs, and `source
@@ -35,3 +36,5 @@ Rules for writing lessons:
   `pytest | tail -1 && git commit` committed after a failing test.
 - Seed random test inputs and keep them clear of thresholds (clipping at 0.98): an
   unseeded `torch.rand` target failed one test run in nine.
+- Drive the real UI to check every behaviour a narration or doc claims before the user records or
+  submits it: "click a label opens a card" was false (the card opens from search or the Rooms panel).
