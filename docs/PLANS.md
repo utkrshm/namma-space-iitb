@@ -14,6 +14,30 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 08-12-26 18:13:01 IST — COLMAP mapping on the GPU (source-built pycolmap, Ceres 2.3 + cuDSS)
+
+- **Status:** adopted on `r3/colmap-gpu` (opt-in by environment; CPU stays the fallback).
+- **Decision:** run the SfM mapper (`spacegen.sfm.mapping.run_mapper`) in a separate micromamba
+  environment with pycolmap 4.2.1 built from source against Ceres 2.3 + cuDSS (CUDA 12.9, sm_86), as a
+  subprocess (`sfm/colmap_subprocess.py`), when `SPACEGEN_COLMAP_PYTHON` is set (`scripts/env.sh` sets it
+  if the environment exists). Everything else in SfM stays in-process. Each run writes `sfm/mapper.json`
+  (backend, seconds).
+- **Rationale and trade-offs:** measured on two captures with the same database and seed
+  (`outputs/colmap-gpu-bench/summary.md`, `compare.txt`): room_m_block_v4 (216 frames) 333 s → 280 s
+  (−16 %), new_home_r2 (991 frames) 1011/1023 s → 913/891 s (−11 %). Results: identical on the room
+  (rotation ≤ 2e-6°, same 36 723 points); on new_home the GPU differs from the CPU by 0.015° median, the
+  same as two CPU runs differ from each other (0.012° median, 0.32° max), so it is equal within COLMAP's
+  own run-to-run spread. Rejected: pip `pycolmap-cuda12` and conda-forge's CUDA pycolmap (their Ceres
+  lacks CUDA or cuDSS, so solves stay on the CPU: 327 s and 336 s on the room); Caspar GPU bundle
+  adjustment (does not support the OPENCV camera model); forcing dense GPU Schur (892 s, no better).
+  The gain is modest because retriangulation (~60 % of the time) and Jacobian/Schur assembly stay on
+  the CPU. Cost: a 40-minute source build (`scripts/colmap_gpu/build_env.sh`) and the CUDA 12.9 runtime
+  running on driver 535 through minor-version compatibility.
+- **Affected components:** `spacegen/src/spacegen/sfm/mapping.py`, new `sfm/colmap_subprocess.py`,
+  `spacegen/scripts/env.sh`, `spacegen/scripts/colmap_gpu/`, `spacegen/tests/test_colmap_gpu.py`.
+- **Completion criteria:** `run_mapper` GPU and CPU paths give the same model on room_m_block_v4 (test),
+  and the speed-up holds on a full pipeline run.
+
 ## 25-11-26 16:30:18 IST — Splat → mesh → walkable surface (`spacegen.mesh`)
 
 - **Status:** adopted on `vyas-round-2-test`.

@@ -7,7 +7,10 @@ ALIKED keypoints are shifted by +0.5 when written to the database.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
@@ -154,22 +157,71 @@ def build_database(
     return database_path
 
 
+def _gpu_mapping(database_path: Path, images: Path, sparse: Path, mapper: str) -> dict | None:
+    """Models from the GPU pycolmap in ``$SPACEGEN_COLMAP_PYTHON``, or None if unset or failed.
+
+    That interpreter must have a CUDA build of pycolmap whose Ceres has cuDSS (see
+    ``spacegen/scripts/colmap_gpu/README.md``). It runs ``colmap_subprocess.py``; the models it
+    writes are read back with this environment's pycolmap. Same options as in-process.
+    """
+    import pycolmap
+
+    python = os.environ.get("SPACEGEN_COLMAP_PYTHON", "")
+    if not python:
+        return None
+    if not Path(python).exists():
+        print(f"[sfm] SPACEGEN_COLMAP_PYTHON={python} does not exist; mapping on the CPU")
+        return None
+    script = Path(__file__).with_name("colmap_subprocess.py")
+    command = [python, "-I", str(script), str(database_path), str(images), str(sparse), mapper]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(
+            f"[sfm] GPU mapper failed ({result.returncode}); mapping on the CPU:\n"
+            + result.stderr[-2000:]
+        )
+        for leftover in sparse.iterdir():
+            shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
+        return None
+    return {
+        index: pycolmap.Reconstruction(str(path))
+        for index, path in enumerate(sorted(p for p in sparse.iterdir() if p.is_dir()))
+    }
+
+
 def run_mapper(folder: Path, database_path: Path, images: Path, mapper: str) -> list:
-    """Reconstructions sorted by registered images, written to ``<folder>/sparse/<k>``."""
+    """Reconstructions sorted by registered images, written to ``<folder>/sparse/<k>``.
+
+    Runs on the GPU build of pycolmap when ``SPACEGEN_COLMAP_PYTHON`` names one (about 10-16 %
+    faster on our captures, same result within COLMAP's own run-to-run spread), else in-process.
+    ``<folder>/mapper.json`` records which one ran and how long it took.
+    """
     import pycolmap
 
     sparse = folder / "sparse"
     if sparse.exists():
         shutil.rmtree(sparse)
     sparse.mkdir(parents=True)
-    if mapper == "global":
+    start = time.perf_counter()
+    models = _gpu_mapping(database_path, images, sparse, mapper)
+    backend = "gpu-subprocess" if models is not None else "cpu-in-process"
+    if models is None and mapper == "global":
         models = pycolmap.global_mapping(database_path, images, sparse)
-    elif mapper == "incremental":
+    elif models is None and mapper == "incremental":
         options = pycolmap.IncrementalPipelineOptions()
         options.ba_global_function_tolerance = 1e-6
         models = pycolmap.incremental_mapping(database_path, images, sparse, options)
-    else:
+    elif models is None:
         raise ValueError(f"Unknown mapper {mapper}")
+    record = {
+        "backend": backend,
+        "mapper": mapper,
+        "seconds": time.perf_counter() - start,
+        "python": os.environ.get("SPACEGEN_COLMAP_PYTHON", "")
+        if backend == "gpu-subprocess"
+        else "",
+    }
+    write_text_atomic(folder / "mapper.json", json.dumps(record, indent=1))
     ordered = sorted(models.values(), key=lambda m: m.num_reg_images(), reverse=True)
     for leftover in sparse.iterdir():
         shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
