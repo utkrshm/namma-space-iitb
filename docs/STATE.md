@@ -2,9 +2,28 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `25-11-26 17:18:00 IST`
+**Last updated:** `09-12-26 15:05:00 IST`
 
 ## Current Focus
+
+**Round 3 app: twin + AR navigation (09-12-26 15:05 IST, branch `r3/ar-app`, uncommitted; web viewer
+`main`, uncommitted).**
+- **What the app does:** it opens the website's twin page (`?app=1`, phone layout) in a WebView,
+  starting in the middle of the map. The splat streams as Aholo chunk LOD (17 blocks × 5 levels for
+  New Home). Rooms and Walk to work as on the site, without a minimap. "Navigate in AR" opens the
+  native ARCore screen (site styling) to the twin's route end.
+- **Server:** `spacegen.arnav.server --web/--assets` serves the page, the blocks, `/localize` and
+  `/route` from one address.
+- **Verified:**
+  - the page in headless Chrome: start point, layout, streaming, AR button;
+  - the app on an Android 13 emulator with the house video as its camera: twin start, AR screen,
+    Back to twin;
+  - localisation and alignment through the HTTP API (20/20 frames, 3.7 cm median).
+- **Not verified:** ARCore tracking and the arrows on a real phone. In the emulator, ARCore cannot
+  track a video camera, and its GL draws only the first view of the splat.
+- **Demo:** `outputs/arnav/demo/namma_space_app_demo.mp4`.
+- **Next:** the phone (adb laptop), the splat budget on the Nord, and an end-to-end test in a mapped
+  room.
 
 **Splat → mesh → walkable surface (25-11-26 17:18 IST, branch `vyas-round-2-test`):**
 `spacegen.mesh` + `spacegen/scripts/splat_mesh.py` fuse the training views' rendered splat depth into a

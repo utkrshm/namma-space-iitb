@@ -14,6 +14,71 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 09-12-26 13:19:51 IST — Round 3 app: the website's twin view on the phone, streamed by block and level
+
+- **Status:** Adopted (user's instructions, 09 Dec).
+- **Decision:**
+  - The app opens straight into the 3D twin, which is the website's viewer (Gausswalk) in a WebView, in a phone layout. It starts at the walkable cell nearest the centre of the walkable floor. There is no venue, start-point or room-count picker, and no minimap.
+  - Rooms, search and Walk to stay. "Navigate in AR" hands the chosen place to the native ARCore screen.
+  - The splat streams from the laptop as Aholo chunk LOD: `splat-transform lod:auto-chunk --type esz --split-normal Y` makes 17 blocks × 5 levels for New Home (100/50/25/5/1 %; 55 MB). The two coarsest levels stay loaded. `SplatUtils.LodSplat` refines blocks by on-screen size within a splat budget, culls blocks outside the view and frees idle ones.
+  - The AR screen keeps the native ARCore path (localise on the laptop, align, chevrons), restyled in the website's colours and type, with no minimap.
+  - The test walk (replay) mode is removed from the app.
+  - Emulator testing uses an Android 13 (API 33) Google Play image. On API 34 the virtual back camera is device "10", and ARCore asks for camera "0" and cannot start.
+- **Rationale:**
+  - One UI codebase keeps the app identical to the site. Its route planner, POIs, rooms and collision are already tested.
+  - Aholo already has chunk LOD, so no new renderer is needed.
+  - Streaming keeps the APK small and the phone's GPU load bounded by a budget, not by the venue's size.
+- **Affected components:** `web-viewer` (app entry, `AholoSplatLayer` LOD path, LOD bundle build); `ar-app/` (WebView screen, JS bridge, AR restyle); `spacegen.arnav.server` (serves the app bundle and the LOD files).
+- **Completion criteria:**
+  - On the emulator: the app opens in the twin at the centre, streams blocks (network log shows chunk requests as the camera moves), plans a Walk to, and hands the place to AR. ARCore starts in the virtual scene.
+  - A screen recording of the whole app is sent to the user.
+- **Results (09 Dec):**
+  - **Twin page at phone size, headless Chrome (`tools/app_check.mjs`):**
+    - starts exactly at `fall.middle()`;
+    - header, plan and path bar are hidden;
+    - 2 block files at the start, 16 (33 MB of 57 MB) after moving to the Drawing Room and looking
+      around;
+    - a planned route shows "Navigate in AR".
+  - **Recorded twin run:** Walk to → Drawing Room (a room) and → television (an object) both arrive.
+  - **Emulator:** Android 13 image, emulator 37.4.3, `-gpu guest`, back camera = the house video.
+    - The app opens the twin in the middle of the map.
+    - "Navigate in AR" opens the AR screen with the live camera.
+    - Back to twin keeps the route.
+  - **Emulator limits (no fix inside the emulator):**
+    - Its GL translator rejects Aholo's render targets, so only the first view draws.
+    - ARCore never tracks on a video camera ("Last visual features at: 0 ns"), because the frames and
+      the virtual IMU don't agree.
+    - The end-to-end AR test needs the phone.
+  - **Block culling** is off by default (`?cull=1` turns it on): 4 % of frames with black gaps instead
+    of 12 % at 3 fps. The budget still bounds memory.
+  - **Video sent to the user:** `outputs/arnav/demo/namma_space_app_demo.mp4`.
+
+## 08-12-26 16:47:07 IST — Round 3 AR navigation: server localisation + native ARCore app
+
+- **Status:** adopted on `r3/ar-app` (first version built and tested on the laptop; not yet on a phone).
+- **Decision:** a native Android app (Kotlin, ARCore 1.58, OpenGL ES 2, plain Views; `ar-app/`) that only
+  tracks, sends a photo every 1.5–4 s and draws; all vision runs on the laptop in a FastAPI server
+  (`spacegen.arnav`): DINOv2 retrieval → ALIKED + LightGlue against the run's own cached SfM features →
+  COLMAP LO-RANSAC PnP, then a 4-DoF + scale fit (yaw, x/y/z, scale) of ARCore's world to the floor frame
+  over the newest 6 photos, with outlier rejection. Routes come from `spacegen.navmap.route` (the same
+  planner as the nav bundle). A replay mode (video frames that are not in the map, with simulated ARCore
+  poses and drift) tests the whole loop without a phone or the venue.
+- **Rationale and trade-offs:** old phones (OnePlus Nord, Snapdragon 765G) cannot run the matching models;
+  ARCore gives gravity and metric tracking, so only 4 unknowns plus scale are needed. Reusing the SfM
+  features means no extra export step on Day 1. Cost: the phone needs the laptop on the same network
+  (hotspot); ~0.8 s per localisation. Cloud Anchors and SceneView were not used (more dependencies and
+  accounts, no benefit for the demo).
+- **Affected components:** new `spacegen/src/spacegen/arnav/` (`locmap`, `localize`, `align`, `server`),
+  `spacegen/scripts/arnav_{eval,make_replay,replay_check}.py`, `spacegen/tests/test_arnav_geometry.py`,
+  new Gradle project `ar-app/`; `spacegen/pyproject.toml` gains extra `arnav` and the missing
+  `scikit-image` dependency (imported by `spacegen.mesh` but never declared).
+- **Implementation steps:** done: server, alignment, replay, app (setup screen, AR view, replay view,
+  mini-map), unit tests (Python 3, Kotlin 4). Next: run the app in the emulator (needs `/dev/kvm`
+  access), printed-marker start (L2), phone test on the Nord.
+- **Completion criteria:** replay walk through the HTTP API aligned within 0.1 m (met: median 0.037 m,
+  max 0.090 m over 80 frames, `outputs/arnav/replay_check_house.json`); app shows chevrons over the replay
+  in the emulator; then on a phone on site.
+
 ## 25-11-26 16:30:18 IST — Splat → mesh → walkable surface (`spacegen.mesh`)
 
 - **Status:** adopted on `vyas-round-2-test`.

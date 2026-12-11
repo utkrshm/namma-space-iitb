@@ -19,9 +19,16 @@ dependencies = [
     "transformers>=5.20.2",
     "lpips>=0.1.4",
     "matplotlib>=3.9",
+    "scikit-image>=0.24",
 ]
 
 [project.optional-dependencies]
+# AR navigation server (spacegen.arnav): localisation and routes for the Android AR app.
+arnav = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+]
 # Diffusion inpainting for the fill-and-mark stage.
 fill = [
     "diffusers>=0.35",

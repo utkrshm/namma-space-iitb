@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The AR screen, in the web viewer's look: a glass card with the destination at the top, the
+     instruction in a glass card at the bottom, ghost pills for Back and Re-align. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <android.opengl.GLSurfaceView android:id="@+id/surface"
+        android:layout_width="match_parent" android:layout_height="match_parent" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_margin="12dp" android:background="@drawable/card_glass"
+        android:orientation="vertical" android:paddingStart="14dp" android:paddingEnd="14dp"
+        android:paddingTop="10dp" android:paddingBottom="11dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:text="NAVIGATING TO" android:textColor="@color/muted" android:textSize="11sp"
+                android:fontFamily="@font/geist_mono" android:letterSpacing="0.12" />
+            <TextView android:id="@+id/back"
+                android:layout_width="wrap_content" android:layout_height="30dp"
+                android:background="@drawable/button_ghost" android:gravity="center"
+                android:paddingStart="12dp" android:paddingEnd="12dp" android:text="Back to twin"
+                android:textColor="@color/text" android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/destination"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="2dp" android:textColor="@color/text" android:textSize="20sp"
+            android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
+            <View android:id="@+id/status_dot" android:layout_width="7dp" android:layout_height="7dp"
+                android:background="@drawable/button_primary" />
+            <TextView android:id="@+id/status"
+                android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:layout_marginStart="7dp" android:textColor="@color/muted" android:textSize="11.5sp"
+                android:fontFamily="@font/geist_mono" android:maxLines="2" />
+            <TextView android:id="@+id/relocalize"
+                android:layout_width="wrap_content" android:layout_height="28dp"
+                android:layout_marginStart="8dp" android:background="@drawable/button_ghost"
+                android:gravity="center" android:paddingStart="11dp" android:paddingEnd="11dp"
+                android:text="Re-align" android:textColor="@color/text" android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:layout_margin="12dp"
+        android:background="@drawable/card_glass" android:orientation="vertical"
+        android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="13dp" android:paddingBottom="14dp">
+        <TextView android:id="@+id/instruction"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/text" android:textSize="19sp" android:textStyle="bold" />
+        <TextView android:id="@+id/remaining"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="3dp" android:textColor="@color/muted" android:textSize="12.5sp"
+            android:fontFamily="@font/geist_mono" />
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web viewer's colours (web-viewer src/style.css, src/ui/ui.css, src/nav/route-colour.ts). -->
+<resources>
+    <color name="bg">#07080A</color>
+    <color name="text">#E9EBEE</color>
+    <color name="muted">#9097A1</color>
+    <color name="dim">#5D646E</color>
+    <color name="you">#6EE7D8</color>
+    <color name="route">#F08A4C</color>
+    <color name="danger">#FF8A7A</color>
+    <color name="glass">#B80C0E11</color>
+    <color name="glass_strong">#F0111418</color>
+    <color name="line">#12FFFFFF</color>
+    <color name="line_strong">#21FFFFFF</color>
+</resources>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The twin: the web viewer's phone page (server /?app=1) full screen. The connect card shows
+     only when the laptop cannot be reached. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <WebView android:id="@+id/twin"
+        android:layout_width="match_parent" android:layout_height="match_parent" />
+
+    <LinearLayout android:id="@+id/connect_card"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:layout_margin="20dp"
+        android:background="@drawable/card_glass" android:orientation="vertical"
+        android:padding="18dp" android:visibility="gone">
+
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="CONNECT" android:textColor="@color/muted" android:textSize="11sp"
+            android:fontFamily="@font/geist_mono" android:letterSpacing="0.12" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:text="Namma Space"
+            android:textColor="@color/text" android:textSize="22sp" android:textStyle="bold" />
+        <TextView android:id="@+id/connect_message"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" android:text="Enter the laptop's address."
+            android:textColor="@color/muted" android:textSize="13sp" />
+        <EditText android:id="@+id/server"
+            android:layout_width="match_parent" android:layout_height="44dp"
+            android:layout_marginTop="14dp" android:background="@drawable/field"
+            android:inputType="textUri" android:paddingStart="12dp" android:paddingEnd="12dp"
+            android:textColor="@color/text" android:textColorHint="@color/dim" android:textSize="14sp"
+            android:fontFamily="@font/geist_mono" android:hint="http://192.168.x.x:8765" />
+        <Button android:id="@+id/connect"
+            android:layout_width="match_parent" android:layout_height="44dp"
+            android:layout_marginTop="10dp" android:background="@drawable/button_primary"
+            android:text="Connect" android:textAllCaps="false" android:textColor="@color/bg"
+            android:textSize="14sp" android:stateListAnimator="@null" />
+    </LinearLayout>
+</FrameLayout>

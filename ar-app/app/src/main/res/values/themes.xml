@@ -1,0 +1,13 @@
+<resources>
+    <!-- Dark, like the web viewer: its background behind the bars, Geist everywhere. -->
+    <style name="Theme.NammaAR" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">@color/you</item>
+        <item name="colorAccent">@color/you</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:fontFamily">@font/geist</item>
+        <item name="fontFamily">@font/geist</item>
+    </style>
+</resources>
