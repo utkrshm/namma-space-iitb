@@ -66,6 +66,12 @@ url = "https://download.pytorch.org/whl/cu126"
 explicit = true
 
 [dependency-groups]
+# Optional Qwen linear-attention kernels. causal-conv1d needs a matching
+# PyTorch/CUDA wheel or a local CUDA toolkit for a source build.
+kernels = [
+    "causal-conv1d==1.7.0",
+    "flash-linear-attention==0.6.0",
+]
 dev = [
     "pytest>=9.1.1",
     "ruff>=0.17.1",
