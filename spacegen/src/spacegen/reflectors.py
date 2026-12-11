@@ -691,6 +691,43 @@ def segment_frames(image_paths: dict, shapes: dict, device: str, log=print) -> d
     return codes
 
 
+def cached_glass_masks(depth_dir: Path, image_paths: dict, device: str, log=print) -> dict:
+    """Glass mask per key of ``image_paths`` (key → image path): bool array on the frame's
+    depth grid (the shape of ``<depth_dir>/<stem>.npy``), True where `segment_frames`
+    finds any `GLASS` label. Cached as ``<depth_dir>/glass_masks/<stem>.png`` (255 =
+    glass); frames without a depth map get no mask."""
+    from PIL import Image
+
+    from .contracts import write_atomic
+
+    depth_dir = Path(depth_dir)
+    folder = depth_dir / "glass_masks"
+    folder.mkdir(exist_ok=True)
+
+    missing, shapes = {}, {}
+    for path in image_paths.values():
+        stem = Path(path).stem
+        depth_path = depth_dir / f"{stem}.npy"
+        if not (folder / f"{stem}.png").exists() and depth_path.exists():
+            missing[stem] = path
+            shapes[stem] = np.load(depth_path, mmap_mode="r").shape
+
+    if missing:
+        codes = segment_frames(missing, shapes, device, log)
+        for stem, code in codes.items():
+            image = Image.fromarray(np.where(code > 0, 255, 0).astype(np.uint8))
+            write_atomic(
+                folder / f"{stem}.png", lambda stream, image=image: image.save(stream, "PNG")
+            )
+
+    masks = {}
+    for key, path in image_paths.items():
+        mask_path = folder / f"{Path(path).stem}.png"
+        if mask_path.exists():
+            masks[key] = np.array(Image.open(mask_path)) > 0
+    return masks
+
+
 def _frame_depths(depth_dir: Path, stem: str, fits: dict):
     """``(measured, fitted)`` z-depth on the depth grid (0 where missing): multi-view
     stereo, and the fitted monocular depth (metric depth where nearer than the SfM

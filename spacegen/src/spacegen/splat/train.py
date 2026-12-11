@@ -633,6 +633,122 @@ def drop_mirror_depths(prior, camera_to_world, intrinsics, width: int, reflector
     return prior._replace(metric=metric, measured=measured, planar=planar, confidence=confidence)
 
 
+@torch.no_grad()
+def reflector_depths(
+    prior,
+    camera_to_world,
+    intrinsics,
+    width: int,
+    reflectors: dict,
+    glass: torch.Tensor | None,
+    mode: str,
+    margin: float,
+):
+    """`Priors.get`'s `Prior` with depth targets on window and mirror planes.
+
+    Stereo and monocular depth see through glass and into a mirror, so the prior there
+    is the room outside or the reflected room. Per pixel of the depth grid, the ray from
+    the camera is cut with every non-floor plane of ``reflectors`` (world units, ``n · x +
+    d = 0``, ``n`` towards the cameras), giving the plane's z-depth.
+
+    - Inside ``glass`` (bool, this frame's glass mask on the depth grid; None = no mask)
+      and within the plane's bounds grown by ``margin`` (world units): the target becomes
+      the plane at full weight, unless the prior lies in front of the plane by more than
+      ``tau`` (a curtain or window bar in front of the glass keeps its depth).
+    - ``mode == "plane_unsupervised"``: outside the mask, within the plane's own bounds,
+      a prior that lies behind the plane by more than ``tau`` is dropped (no target): the
+      mask missed the glass in this frame, and the prior there is not the surface.
+    """
+    metric = prior.metric
+    if metric is None or mode == "off":
+        return prior
+    keep = [i for i, kind in enumerate(reflectors["kinds"]) if kind != "floor"]
+    if not keep:
+        return prior
+
+    height, columns = metric.shape
+    k = intrinsics.clone()
+    k[:2] *= columns / width
+    ys, xs = torch.meshgrid(
+        torch.arange(height, device=metric.device, dtype=torch.float32),
+        torch.arange(columns, device=metric.device, dtype=torch.float32),
+        indexing="ij",
+    )
+    # Ray with camera z = 1, so the hit's ray parameter is its z-depth.
+    local = torch.stack(
+        ((xs - k[0, 2]) / k[0, 0], (ys - k[1, 2]) / k[1, 1], torch.ones_like(xs)), -1
+    )
+    rays = (local @ camera_to_world[:3, :3].T).reshape(-1, 3)
+    eye = camera_to_world[:3, 3]
+    planes = reflectors["planes"][keep]
+    axes, bounds = reflectors["axes"][keep], reflectors["bounds"][keep]
+
+    eye_side = planes[:, :3] @ eye + planes[:, 3]  # [K]
+    facing = rays @ planes[:, :3].T  # [N,K]
+    z = -eye_side / torch.where(facing < 0, facing, -1e-12)
+    hit_ok = (eye_side > 0) & (facing < -1e-6) & (z > 0)
+    hits = eye + z[..., None] * rays[:, None]  # [N,K,3]
+    u = torch.einsum("nkc,kc->nk", hits, axes[:, 0])
+    v = torch.einsum("nkc,kc->nk", hits, axes[:, 1])
+
+    def inside(grow: float) -> torch.Tensor:
+        return (
+            hit_ok
+            & (u >= bounds[:, 0] - grow)
+            & (u <= bounds[:, 1] + grow)
+            & (v >= bounds[:, 2] - grow)
+            & (v <= bounds[:, 3] + grow)
+        )
+
+    def nearest(hit: torch.Tensor) -> torch.Tensor:
+        return torch.where(hit, z, torch.inf).min(-1).values.reshape(metric.shape)
+
+    plane_z_grown = nearest(inside(margin))
+    plane_z = nearest(inside(0.0))
+    tau = float(reflectors["tau"])
+    prior_z = torch.where(metric > 0, 1 / metric.clamp_min(1e-12), torch.inf)
+
+    measured, planar, confidence = prior.measured, prior.planar, prior.confidence
+    normal_inverse = prior.normal_inverse
+    if planar is None:
+        planar = torch.zeros_like(metric, dtype=torch.bool)
+
+    if glass is not None:
+        glass = glass.to(metric.device)
+        if glass.shape != metric.shape:
+            glass = (
+                F.interpolate(glass[None, None].float(), size=metric.shape, mode="nearest")[0, 0]
+                > 0
+            )
+        on_glass = glass & torch.isfinite(plane_z_grown) & ~(prior_z < plane_z_grown - tau)
+        plane_inverse = 1 / plane_z_grown.clamp_min(1e-12)
+        metric = torch.where(on_glass, plane_inverse, metric)
+        planar = planar | on_glass
+        measured = None if measured is None else measured & ~on_glass
+        confidence = None if confidence is None else torch.where(on_glass, 1.0, confidence)
+        if normal_inverse is not None:
+            normal_inverse = torch.where(on_glass, plane_inverse, normal_inverse)
+    else:
+        on_glass = torch.zeros_like(planar)
+
+    if mode == "plane_unsupervised":
+        missed = ~on_glass & torch.isfinite(plane_z) & (prior_z > plane_z + tau) & (metric > 0)
+        metric = torch.where(missed, 0.0, metric)
+        planar = planar & ~missed
+        measured = None if measured is None else measured & ~missed
+        confidence = None if confidence is None else torch.where(missed, 0.0, confidence)
+        if normal_inverse is not None:
+            normal_inverse = torch.where(missed, 0.0, normal_inverse)
+
+    return prior._replace(
+        metric=metric,
+        measured=measured,
+        planar=planar,
+        confidence=confidence,
+        normal_inverse=normal_inverse,
+    )
+
+
 def needle_penalty(log_scales: torch.Tensor, max_ratio: float) -> torch.Tensor:
     """Mean excess of log(largest / second-largest axis) over log(``max_ratio``).
 
@@ -896,6 +1012,8 @@ def train_splat(
     scale_unit = _scale_unit(config, camera_height, radius, log)
     if config.normal_prior_target not in ("depth", "gaussian", "both"):
         raise ValueError(f"normal_prior_target {config.normal_prior_target!r}")
+    if config.reflector_depth not in ("off", "plane", "plane_unsupervised"):
+        raise ValueError(f"reflector_depth {config.reflector_depth!r}")
     if isinstance(initial, (str, Path)):
         model = load_ply(initial, device)
     elif isinstance(initial, GaussianModel):
@@ -938,6 +1056,23 @@ def train_splat(
         else None
     )
     prior_decay = config.depth_prior_weight_final / max(config.depth_prior_weight, 1e-12)
+
+    glass_masks = None
+    if config.reflector_depth != "off":
+        if priors is None or model.reflectors is None or camera_height is None:
+            log("reflector_depth: no depth prior, reflectors or camera height; not applied")
+        else:
+            from ..reflectors import cached_glass_masks
+
+            found = cached_glass_masks(
+                Path(depth_dir), {i: image_paths[i] for i in train_indices}, device, log
+            )
+            glass_masks = {i: torch.from_numpy(mask) for i, mask in found.items()}
+            planes = sum(kind != "floor" for kind in model.reflectors["kinds"])
+            log(
+                f"reflector_depth {config.reflector_depth}: {planes} window/mirror planes, "
+                f"glass masks for {len(glass_masks)} of {len(train_indices)} training views"
+            )
 
     rates = {
         "means": config.means_lr * radius,
@@ -1067,6 +1202,17 @@ def train_splat(
         loss = loss + sum(terms.values())
         if prior is not None and model.reflectors is not None:
             prior = drop_mirror_depths(prior, camera_to_world.detach(), k, width, model.reflectors)
+        if prior is not None and glass_masks is not None:
+            prior = reflector_depths(
+                prior,
+                camera_to_world.detach(),
+                k,
+                width,
+                model.reflectors,
+                glass_masks.get(index),
+                config.reflector_depth,
+                config.reflector_depth_margin * camera_height,
+            )
         if prior is not None:
             fade = prior_decay ** (step / config.steps)
             depth_loss, normal_loss = prior_losses(

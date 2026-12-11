@@ -14,6 +14,45 @@ Record substantive decisions and their implementation steps here before executio
 - Completion criteria:
 ```
 
+## 25-11-26 17:30:00 IST — Window and mirror planes as depth targets instead of carving (experiment)
+
+- **Status:** tested at 10k on m-block (25-11-26); default stays off. `plane` is the candidate; `plane_unsupervised` not adopted (see Results).
+- **Decision:** New `splat.reflector_depth` = `off` | `plane` | `plane_unsupervised`
+  (`splat.train.reflector_depths`). For every non-floor plane of the reflection layer
+  (WP4 planes, confirmed or undecided), each depth-grid ray is cut with the plane. Inside
+  the frame's Mask2Former glass mask (cached in `depth/glass_masks/`) and within the
+  plane's bounds grown by `reflector_depth_margin` camera heights, the depth target is the
+  plane at full weight, unless the prior lies in front of it by more than `tau` (curtains,
+  bars). `plane_unsupervised` also removes the target where the mask missed: outside the
+  mask, inside the plane's own bounds, a prior behind the plane by more than `tau`.
+- **Rationale and trade-offs:** raw MVSAnywhere sees through glass and into mirrors
+  (multi-view consistent), so the frozen WP3 prior teaches the room outside or the
+  reflected room. Carving (`splat.carve`) deletes Gaussians per step and depends on exact
+  planes; a depth target only pulls geometry to the surface, and a wrong plane costs blur,
+  not a hole. Leaving missed pixels unsupervised stops frames whose mask failed from
+  voting for the room behind. Cost: the view through the glass is painted on the plane
+  (no parallax). On m-block WP4 abstains on both window planes; their bounds may cover
+  only part of a window, hence the margin for masked pixels. m-block has one small wall
+  mirror (refs2 does not label it) and one window behind a curtain.
+- **Affected components:** `config.SplatConfig`, `splat/train.py`, `reflectors.cached_glass_masks`;
+  tests `tests/test_reflector_depth.py`.
+- **Implementation steps:** 10k-step arms on `round2/m_block` with `--preset round2`
+  (current pipeline): `rd_base`, `rd_plane`, `rd_plane_unsup`; WP0 scoreboard against
+  `refs2` with the WP1 frame; a glass-region metric on held-out views (share of glass
+  pixels rendered behind the plane, depth error to the plane); visual sheets.
+- **Completion criteria:** held-out PSNR within 0.1 dB of `rd_base`; glass pixels behind
+  the plane cut by ≥ 50%; flatness and depth columns not worse beyond repeat noise.
+- **Results (10k, one seed each, 26 held-out views; `outputs/spacegen/r2/refldepth/`):**
+  PSNR +0.11 (`plane`) and +0.15 (`plane_unsupervised`) dB, both within the bootstrap
+  interval. Geometry against refs2 (world rms %H) 1.39 → 1.05 (`plane`) and 1.15
+  (`plane_unsupervised`), both outside the interval. LPIPS +0.006 for `plane_unsupervised`
+  (outside the interval), unchanged for `plane`. Mirror pixels on held-out views
+  (~10.5k px): rendered behind the mirror 124 → 7 → 0. Window pixels (~8k px, the strip
+  above the curtain): behind 1814 → 1973 → 1949, unchanged; Gaussians behind either plane
+  78 / 83 / 91 of 1.5M. Only the mirror half of the criteria is met. `rd_base` already put
+  the mirror at the surface on 98.8% of its pixels, so m-block is a weak test. Next: new_home
+  (hand-labelled mirrors in refs2) and repeat seeds.
+
 ## 24-11-26 14:31:13 IST — Local Gaussian splat viewer
 
 - **Status:** adopted; implemented and verified on the local M Block splat.

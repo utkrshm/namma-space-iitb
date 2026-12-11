@@ -272,6 +272,17 @@ class SplatConfig:
     # Mirrors also get a surface of flat Gaussians (``mirror_seeds`` each) and start at
     # Fresnel f0 ``mirror_f0``.
     carve_reflections: bool = False
+    # Depth targets at the window and mirror planes of the reflection layer (confirmed or
+    # undecided; not the floor), instead of carving (`splat.train.reflector_depths`):
+    # "off"; "plane": inside the frame's glass mask (Mask2Former, cached in
+    # ``<depth_dir>/glass_masks``) the target is the plane, unless the prior shows something
+    # in front of it; "plane_unsupervised": as "plane", and where the mask misses, a prior
+    # depth that lies behind the plane is no target at all.
+    reflector_depth: str = "off"
+    # How far (camera heights) masked pixels may hit a plane outside its WP4 bounds: the
+    # mask finds the glass, the plane gives its depth, and the bounds may cover only the
+    # part of a window that the plane fit saw.
+    reflector_depth_margin: float = 0.4
     mirror_seeds: int = 3000
     mirror_f0: float = 0.8
     random_background: bool = False
