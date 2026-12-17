@@ -105,7 +105,7 @@ The supplied challenge PDF lists the following dates. Organizer updates may supe
 
 - [Official Namma Space challenge brief](Namma%20Space.pdf): purpose and required capabilities on pages 1–3; round deliverables and evaluation on pages 3–4; competition rules and submission constraints on page 5; timeline on pages 5–6.
 - [Repository instructions](../AGENTS.md): identifies this repository as a Namma Space submission and establishes smartphone-captured video to digital twin with navigation as its purpose.
-- [Planned architecture](ARCHITECTURE.md): identifies smartphone RGB video as the planned capture input and includes web walkthrough and phone navigation outcomes.
+- [Architecture](ARCHITECTURE.md): identifies smartphone RGB video as the planned capture input and includes web walkthrough and phone navigation outcomes.
 - [Repository overview](../README.md): summarises the digital-twin and web-navigation goal, with live-camera AR as an optional extension.
 
 This document follows the challenge brief: desktop navigation is required and mobile AR is optional. The challenge's allowance for multiple capture inputs does not imply that every input modality must be supported.

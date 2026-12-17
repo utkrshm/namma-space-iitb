@@ -18,7 +18,7 @@ This repository is a submission to the Namma Space challenge for the IIT Bombay 
 - `data/` contains original captures; write derived outputs to `outputs/`.
 - Maintain `docs/STATE.md` for current implementation progress and blockers, following a clear format. Create it when implementation progress is first recorded, and update it when implementation status changes.
 - Before implementing a substantive design change, record the adopted decision and rationale in `docs/PLANS.md` with relevant timestamps. Create the file when the first such decision is recorded. Read-only reviews and exploratory discussions do not require file changes.
-- `docs/ARCHITECTURE.md` contains the overall architecture of the planned pipeline. Update it when an adopted decision changes system structure or module contracts.
+- `docs/ARCHITECTURE.md` contains the overall architecture of the pipeline. Update it when an adopted decision changes system structure or module contracts.
 - Keep affected documentation consistent when scope, commands, or module contracts change. Update references when planned documents are created.
 - For code comments, use common/existing terms for easy human understanding; avoid obsecure terms or coining unnecessary new concepts.
 - Preserve original captures and retain frame IDs, timestamps and image-transformation metadata. Document coordinate frames, units and transform conventions at module boundaries. Keep generated artifacts separate from source inputs and curated test fixtures.

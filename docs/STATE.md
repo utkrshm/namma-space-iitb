@@ -2,7 +2,9 @@
 
 Timestamps use `DD-MM-YY HH:MM:SS IST`, with 24-hour time in Indian Standard Time (`Asia/Kolkata`, UTC+05:30). Keep this document as the current snapshot; retain decision history in [PLANS.md](PLANS.md).
 
-**Last updated:** `24-11-26 14:31:13 IST`
+**Last updated:** `17-12-26 17:43:00 IST`
+
+**Round 3 live capture (17-12-26):** the scripts that built the deployed "Auditorium" scene (corridor + auditorium, 25.95 dB held-out) are consolidated, unchanged, in [`src/live_capture/`](../src/live_capture/README.md) with run order, per-stage inputs/outputs and a generalizable / scene-specific split. Blocker for reuse: absolute paths in 56 files and four Python environments.
 
 ## Local Gaussian viewer
 
@@ -37,7 +39,7 @@ Use: Planned, In progress, Implemented (awaiting verification), Verified, or Blo
 
 ## Current Progress
 
-- Round 1 guides, the full decision log and the historical state are preserved under [Reconstruction (R1)](<Reconstruction (R1)/README.md>). The active plans and state use the formats from `fa57200`; [ARCHITECTURE.md](ARCHITECTURE.md) retains the original full architecture, with a separate Round 1 architecture copy in the archive.
+- Round 1 guides, the full decision log and the historical state are preserved under [Reconstruction (R1)](<Reconstruction (R1)/README.md>). The active plans and state use the formats from `fa57200`; [ARCHITECTURE.md](ARCHITECTURE.md) describes the final pipeline; the earlier planned architecture is in [archive/ARCHITECTURE-planned.md](archive/ARCHITECTURE-planned.md).
 - `src/` contains preprocessing, VGGT/section reconstruction, refinement experiments, loop closure, SfM, splatting and rendering. Root scripts, CLI entries in `pyproject.toml`, configurations and tests are present. Historical real-capture verification and visual inspection are recorded in the archive; these implementations were not rerun for this documentation change.
 - The separate [spacegen package](../spacegen/README.md) contains video/image ingestion, SfM/depth, splatting, audit/fill and tour/demo stages. Its detailed contracts and benchmark reports remain alongside that package.
 - [Published Coorg artifacts](../results/coorg_bnb/README.md) include a splat, camera exports, metrics and tour/flythrough evidence. The archived report records 25.39 dB raw / 27.37 dB colour-corrected PSNR and SSIM 0.90 on 20 held-out views; these appearance metrics do not establish navigation geometry or metric accuracy.
