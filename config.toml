@@ -1,5 +1,6 @@
 # One configuration for all seven stages. Paths are relative to this file.
 # Run: uv run python main.py --video /absolute/path/capture.mp4
+# PocketTrack ingest: uv run --no-sync python main.py --pockettrack /absolute/path/capture --stage ingest
 # Run a single stage: uv run python main.py --stage depth
 # Optional live limit: --timeout 3600 (seconds per stage; never stored here).
 
@@ -11,11 +12,19 @@ output_dir = "outputs"
 [ingest]
 analysis_long_side = 480
 max_long_side = 1280
-max_frames = 1000
+max_frames = 500                # Total selected-frame cap for ordinary video, not PocketTrack.
 motion_step = 0.035              # Accumulated optical flow / image diagonal.
 max_gap_s = 0.75                 # Slow/stationary portions still receive frames.
 min_relative_sharpness = 0.6
 jpeg_quality = 95
+
+[pockettrack]
+# PocketTrack selection has no global frame cap; training blocks cap views separately.
+translation_step = 0.12
+angle_step_deg = 8.0
+allow_weak = true
+allow_lost = false
+clahe_contrast_threshold = 45.0
 
 [sfm]
 camera_model = "OPENCV"
@@ -48,8 +57,8 @@ mvsa_weights = ""
 silica_weights = ""
 
 [training]
-mode = "single"                 # One full-scene model (default).
-gaussian_count = 1500000         # Maximum initialized/trained Gaussians, not a guaranteed count.
+mode = "blocks"                 # Use "single" for one full-scene model.
+gaussian_count = 1500000         # Per-block cap in block mode; full-scene cap in single mode.
 steps = 30000
 depth_weight = 0.06
 normal_weight = 0.0              # Only supported value; nonzero normal supervision is rejected.
@@ -57,28 +66,25 @@ sh_degree = 3
 resolution = 1.0                # <=1: image scale; >1: maximum image long side in pixels.
 mcmc_relocation = false
 
-# Optional large-capture workflow: set mode="blocks" OR blocks.enabled=true.
-# Cameras are spatially balanced into count blocks (count=0 derives ceil(views/max_images));
-# overlap cameras support block boundaries. Each block uses original RGB and selected depth,
-# then camera-visibility ownership filters its Gaussians before concatenation. The merged
-# model is capped by joint.gaussian_count and fine-tuned across the full scene for joint.steps.
-# blocks.steps and blocks.gaussian_count override per-block settings. When omitted, steps
-# uses training.steps and each block's cap is training.gaussian_count / block count (integer
-# division); it does NOT inherit the full-scene cap. The cap is a maximum, not a promise
-# that a block or final model will contain that many Gaussians.
+# Cameras are spatially balanced. With count=0, use one block at or below
+# max_images; above that, reserve 10% of each block's capacity for overlap.
+# Overlap views count toward max_images and are selected deterministically.
+# blocks.steps and blocks.gaussian_count override training settings per block; the
+# block cap cannot exceed 1,500,000 and is a maximum, not a guaranteed count.
+# All trained Gaussians are concatenated; joint refinement changes parameters only.
 [training.blocks]
 enabled = false
 count = 0
-max_images = 80
+max_images = 500
 # steps = 15000
 # gaussian_count = 300000
 # overlap = 0.2                  # Additional cameras observing >=20% of a block's points.
 
 # Joint full-scene fine-tuning only runs in block mode; ignored in single mode.
-# gaussian_count is the maximum merged model size before joint fine-tuning.
+# The default cap is block cap times block count. An optional smaller cap fails
+# if the merge exceeds it; it never removes or randomly truncates Gaussians.
 [training.joint]
 steps = 10000
-# gaussian_count = 1500000
 
 [geometry]
 voxel_size = 0.02
@@ -91,11 +97,16 @@ max_triangles = 1000000
 
 [labeling]
 model = "Qwen/Qwen3.5-4B"        # HF ID or local pretrained model directory.
-four_bit = true
+backend = "vllm"                 # "vllm" (batched, ~1 s/frame) or "transformers" (~50 s/frame).
+vllm_python = "/home/utkarsh/vllm-env/bin/python"  # Separate environment with vLLM installed.
+min_confidence = "medium"        # Drop key-feature detections the model marks less sure than this.
+four_bit = true                  # transformers backend only.
 long_side = 1024
 frame_stride = 1
 max_new_tokens = 1536
-dedup_radius_m = 0.45
+dedup_radius_m = 2.5             # Same key feature (category + text) seen within this many metres.
+min_sightings = 2                # Keep a key feature only if seen in at least this many frames.
+max_mesh_triangles = 2000000    # Guard for mesh-based navigation preparation; not the export budget.
 # Appended verbatim to the labeling prompt; put direct scene-specific directions
 # here, e.g. "Name lab entrances by visible signage; do not infer hidden rooms."
 special_instructions = ""
@@ -106,6 +117,29 @@ sog_device = "cpu"
 sog_max_sh = 3
 # Optional local overrides used by the bundle/export modules:
 # node_modules_dir = "node_modules"
+
+# Walk grid, local floor heights, collider and start view (src/bundle/navigation.py), in
+# metres. Defaults shown; uncomment to change. Heights are measured from a local floor per grid
+# cell, so slow vertical drift of the capture does not break navigation.
+[bundle.navigation]
+# floor_search_radius_m = 0.6     # up-facing mesh this close to a camera gives its floor
+# eye_min_m = 0.9                 # ... this far below the camera at least
+# eye_max_m = 2.3                 # ... and at most
+# eye_height_m = 0.0              # floor for cameras without mesh floor; 0 = measured median
+# floor_smoothing_m = 1.5         # smoothing of the floor height field
+# floor_band_m = 0.15             # floor support: up-facing mesh within this of the local floor
+# obstacle_low_m = 0.3            # obstacles: mesh between these heights above the local floor
+# obstacle_high_m = 1.8
+# body_radius_m = 0.2
+# path_radius_m = 0.4             # the capture path widened by this is always walkable
+# max_path_step_m = 1.5           # longer camera-to-camera jumps are not drawn as walkable
+# bridge_radius_m = 0.25          # half-width of joins between separate walkable pieces
+# outline_margin_m = 1.2          # walkable.png: filled walk grid grown by this
+# corridor_clear_radius_m = 0.25  # collider: mesh at body height this close to the path removed
+# corridor_clear_low_m = 0.3
+# corridor_clear_high_m = 2.0
+# collider_max_triangles = 2000000
+# start_clearance_m = 0.3         # start view: first camera with this much clearance
 
 [runtime]
 device = "cuda"

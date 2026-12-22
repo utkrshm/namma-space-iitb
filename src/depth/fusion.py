@@ -78,7 +78,7 @@ def fuse_depth(
 
     # Local interpolation is intentionally bounded: never extrapolate across an
     # unsupported component or propagate other fills into the support set.
-    holes = mask & ~np.isfinite(depth)
+    holes = mask & ~np.isfinite(depth) if stereo.sum() >= min_support else np.zeros_like(mask)
     for y, x in zip(*np.nonzero(holes), strict=True):
         y0, y1 = max(0, y - radius), min(raw.shape[0], y + radius + 1)
         x0, x1 = max(0, x - radius), min(raw.shape[1], x + radius + 1)

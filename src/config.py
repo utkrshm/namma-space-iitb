@@ -32,6 +32,7 @@ def load_config(path: str | Path) -> dict:
     sections = (
         "scene",
         "ingest",
+        "pockettrack",
         "sfm",
         "depth",
         "models",
@@ -54,6 +55,23 @@ def load_config(path: str | Path) -> dict:
     if not isinstance(scene_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", scene_id):
         raise ValueError("[scene].id must be a single safe directory name")
     ingest_settings(config["ingest"])
+    from src.ingest.pockettrack import PocketTrackOptions
+
+    try:
+        pockettrack_settings = {
+            key: value
+            for key, value in config["pockettrack"].items()
+            if key not in {"matching_database", "pretriangulated_model"}
+        }
+        PocketTrackOptions(**pockettrack_settings)
+    except TypeError as error:
+        raise ValueError(f"Invalid [pockettrack] settings: {error}") from error
+    for key in ("matching_database", "pretriangulated_model"):
+        if key in config["pockettrack"]:
+            value = config["pockettrack"][key]
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"pockettrack.{key} must be a nonempty path")
+            config["pockettrack"][key] = str((path.parent / Path(value).expanduser()).resolve())
     SfmConfig(**config["sfm"])
     training = config["training"]
     training.setdefault("gaussian_count", 1_500_000)
@@ -124,14 +142,25 @@ def load_config(path: str | Path) -> dict:
             "frame_stride",
             "max_new_tokens",
             "dedup_radius_m",
+            "max_mesh_triangles",
+            "reuse_answers",
+            "backend",
+            "vllm_python",
+            "min_confidence",
+            "min_sightings",
         },
-        "bundle": {"nav_cell", "node_modules_dir", "sog_device", "sog_max_sh"},
+        "bundle": {"nav_cell", "node_modules_dir", "sog_device", "sog_max_sh", "navigation"},
         "runtime": {"device", "resume"},
     }
     for section, keys in allowed.items():
         unknown = set(config[section]) - keys
         if unknown:
             raise ValueError(f"Unknown settings in [{section}]: {sorted(unknown)}")
+    labeling = config["labeling"]
+    if labeling.get("backend", "transformers") not in ("transformers", "vllm"):
+        raise ValueError("labeling.backend must be 'transformers' or 'vllm'")
+    if labeling.get("min_confidence", "medium") not in ("low", "medium", "high"):
+        raise ValueError("labeling.min_confidence must be 'low', 'medium' or 'high'")
     for subsection, keys in (
         ("blocks", {"enabled", "count", "max_images", "gaussian_count", "steps", "overlap"}),
         ("joint", {"steps", "gaussian_count"}),
@@ -149,7 +178,13 @@ def load_config(path: str | Path) -> dict:
         ),
         "geometry": ("voxel_size", "truncation", "max_depth", "frame_stride"),
         "training": ("steps", "resolution", "max_gaussians", "refine_every"),
-        "labeling": ("long_side", "frame_stride", "max_new_tokens", "dedup_radius_m"),
+        "labeling": (
+            "long_side",
+            "frame_stride",
+            "max_new_tokens",
+            "dedup_radius_m",
+            "max_mesh_triangles",
+        ),
         "bundle": ("nav_cell",),
     }
     for section, keys in positive.items():
@@ -181,7 +216,13 @@ def load_config(path: str | Path) -> dict:
             "refine_every",
             "seed",
         ),
-        "labeling": ("long_side", "frame_stride", "max_new_tokens"),
+        "labeling": (
+            "long_side",
+            "frame_stride",
+            "max_new_tokens",
+            "max_mesh_triangles",
+            "min_sightings",
+        ),
         "bundle": ("sog_max_sh",),
     }
     for section, keys in integer_keys.items():
@@ -199,6 +240,8 @@ def load_config(path: str | Path) -> dict:
             if key == "enabled":
                 if type(value) is not bool:
                     raise ValueError("training.blocks.enabled must be boolean")
+            elif key == "overlap":
+                continue  # Validated as a fraction below.
             elif type(value) is not int or value < (0 if key == "count" else 1):
                 raise ValueError(
                     f"training.{name}.{key} must be a positive integer (count may be 0)"
@@ -209,6 +252,7 @@ def load_config(path: str | Path) -> dict:
     for section, key in (
         ("runtime", "resume"),
         ("labeling", "four_bit"),
+        ("labeling", "reuse_answers"),
         ("training", "mcmc_relocation"),
     ):
         if key in config[section] and type(config[section][key]) is not bool:
@@ -273,4 +317,8 @@ def load_config(path: str | Path) -> dict:
         config["sfm"]["descriptor_model"] = str(
             (path.parent / Path(descriptor_model).expanduser()).resolve()
         )
+    from src.bundle.navigation import NavigationSettings
+
+    # Raises on unknown or invalid [bundle.navigation] settings.
+    NavigationSettings.from_config(config["bundle"].get("navigation"))
     return config

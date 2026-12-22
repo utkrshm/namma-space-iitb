@@ -26,6 +26,7 @@ from src.bundle.geometry import (
     save_geometry,
     transform,
 )
+from src.bundle.navigation import outline
 from src.bundle.schema import validate_index, validate_scene
 
 
@@ -102,21 +103,34 @@ def test_mesh_navigation_maps_and_grid_encoding(tmp_path):
     )
     assert minimap["z"][0] < 0 < minimap["z"][1]
     assert walkable["share"] > 0
+    # walkable.png is the filled walk grid grown by the viewer's 1.2 m off-map tolerance.
     with Image.open(tmp_path / "walkable.png") as image:
-        np.testing.assert_array_equal(np.array(image), grid["walk"][::-1] * 255)
+        area = np.array(image) > 0
+    np.testing.assert_array_equal(area, outline(grid["walk"], grid["cell"], 1.2)[::-1])
+    assert area[::-1][grid["walk"]].all() and area.sum() > grid["walk"].sum()
     record = grid_record(grid)
     decoded = np.frombuffer(base64.b64decode(record["clear_b64"]), np.uint8).reshape(
         grid["walk"].shape
     )
     np.testing.assert_array_equal(decoded > 0, grid["walk"])
+    heights = np.frombuffer(base64.b64decode(record["floor"]["b64"]), "<i2")
+    assert record["floor"]["encoding"] == "int16-le-base64"
+    np.testing.assert_allclose(heights.reshape(grid["walk"].shape) / 100, 0, atol=0.02)
 
 
-def test_navigation_snaps_nearby_capture_without_inventing_floor():
+def test_navigation_joins_nearby_capture_and_needs_mesh_floor():
     _, vertices, faces = geometry_fixture()
     baseline = navigation(vertices, faces, np.array([[0, 0, 1.5]]), 0.1)
-    # Camera just outside the reconstructed floor still observes that floor.
+    # A camera just outside the reconstructed floor still measures that floor; the spot it
+    # stood on is walkable (a person stood there) and joined to the floor.
     snapped = navigation(vertices, faces, np.array([[2.4, 0, 1.5]]), 0.1)
-    assert snapped["walk"].sum() == baseline["walk"].sum()
+    np.testing.assert_allclose(snapped["origin"], baseline["origin"])
+    ny, nx = baseline["walk"].shape
+    assert snapped["walk"][:ny, :nx][baseline["walk"]].all()
+    ix, iy = ((np.array([2.4, 0.0]) - snapped["origin"]) / 0.1).astype(int)
+    assert snapped["walk"][iy, ix]
+    assert snapped["walk"].sum() - baseline["walk"].sum() < np.pi * 5**2
+    # No mesh floor near any camera: no navigation is made up.
     with pytest.raises(ValueError, match="No mesh-supported navigable floor"):
         navigation(vertices, faces, np.array([[4.0, 0, 1.5]]), 0.1)
 

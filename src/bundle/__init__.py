@@ -21,6 +21,14 @@ from src.bundle.export import (
     write_video,
 )
 from src.bundle.geometry import grid_record, read_mesh, transform
+from src.bundle.navigation import (
+    NavigationSettings,
+    collider_mesh,
+    collider_record,
+    navigation_provenance,
+    start_view,
+    walking_eye_height,
+)
 from src.bundle.schema import validate_index, validate_scene
 from src.contracts import require_files
 
@@ -55,6 +63,7 @@ def run(ctx):
     logger = getattr(ctx, "logger", None) or logging.getLogger(__name__)
     scene = Path(ctx.output_root)
     config = ctx.config.get("bundle", {})
+    settings = NavigationSettings.from_config(config.get("navigation"))
     scene_id = str(ctx.config.get("scene", {}).get("id", "scene"))
     if not re.fullmatch(r"[\w-]+", scene_id):
         raise ValueError("Scene id must contain only letters, numbers, underscore or hyphen")
@@ -82,22 +91,33 @@ def run(ctx):
     poses = viewer_poses(solution, frame, times)
     vertices, faces, colors = read_mesh(scene / "geometry" / "mesh.ply")
     floor = transform(vertices, frame["floor_from_world"])
+    camera_floor = transform(
+        np.array([np.linalg.inv(c.world_to_camera)[:3, 3] for c in solution.cameras]),
+        frame["floor_from_world"],
+    )
+    if "floor" not in grid:
+        # An old navigation.npz without local floors: the floor is the plane z = 0.
+        logger.warning("navigation.npz has no local floor heights; rerun labeling to add them")
+        grid["floor"] = np.zeros(grid["walk"].shape, np.float32)
+        local_floors = False
+    else:
+        local_floors = True
     progress = tqdm(total=6, desc="Bundle asset export", unit="phase")
     progress.set_postfix_str("mesh and collider")
     write_glb(out / "mesh_web.glb", floor, faces, colors)
-    write_glb(out / "collider.glb", floor, faces)
-    _write(
-        out / "collider.json",
-        {
-            "source": "independent RGB-D TSDF mesh",
-            "frame": "floor metres z up",
-            "faces": len(faces),
-            "rule": "All reconstructed mesh triangles retained; no plane fitting or splat voxels",
-        },
+    collider_vertices, collider_faces, collider_stats = collider_mesh(
+        floor, faces, grid, camera_floor, settings, logger
     )
+    write_glb(out / "collider.glb", collider_vertices, collider_faces)
+    _write(out / "collider.json", collider_record(collider_stats, settings))
     progress.update()
     progress.set_postfix_str("navigation maps")
-    minimap, walkable = write_maps(vertices, colors, frame, grid, out)
+    minimap, walkable = write_maps(
+        vertices, colors, frame, grid, out, outline_margin_m=settings.outline_margin_m
+    )
+    start = start_view(grid, camera_floor, frame["viewer_from_floor"], settings)
+    if not local_floors:
+        del grid["floor"]
     _write(
         out / "poses.json",
         {"convention": "three.js camera (y up, looking down -z)", "frames": poses},
@@ -109,10 +129,6 @@ def run(ctx):
             shutil.copytree(label_root / folder, out / folder, dirs_exist_ok=True, symlinks=False)
     for name in ("coverage.json", "scene_frame.json"):
         shutil.copy2(label_root / name, out / name)
-    camera_floor = transform(
-        np.array([np.linalg.inv(c.world_to_camera)[:3, 3] for c in solution.cameras]),
-        frame["floor_from_world"],
-    )
     world_to_floor = {k: frame[k] for k in ("rotation", "origin", "metres_per_unit")}
     world_to_floor["formula"] = "floor = (world - origin) @ rotation.T * metres_per_unit"
     nav = {
@@ -125,9 +141,9 @@ def run(ctx):
             "world_to_floor": world_to_floor,
             "viewer_from_world": frame["viewer_from_world"],
             "viewer_from_floor": frame["viewer_from_floor"],
-            "eye_height_m": 1.5,
+            "eye_height_m": walking_eye_height(grid),
         },
-        "start_xy_m": camera_floor[0, :2].tolist(),
+        "start_xy_m": start["xy_m"],
         "camera_path_xy_m": camera_floor[:, :2].tolist(),
         "pois": pois_file["pois"],
         "rooms": rooms,
@@ -140,7 +156,8 @@ def run(ctx):
         "provenance": {
             "geometry": "selected RGB-D TSDF, not trained splat",
             "floor": frame["source"],
-            "room_names": "contextual Qwen image vote",
+            "navigation": navigation_provenance(grid),
+            "room_names": "image-predicted zones grouped by capture order; camera-path bounds",
         },
     }
     _write(out / "nav_bundle.json", nav)
@@ -184,7 +201,8 @@ def run(ctx):
         "video": video,
         "poster": "poster.jpg",
         "poses": {"url": "poses.json", "count": len(poses)},
-        "start_t": times[0],
+        "start_t": times[start["index"]],
+        "start": {k: start[k] for k in ("position", "look", "eye_height_m", "rule")},
         "minimap": minimap,
         "walkable": walkable,
         "bounds": {"min": viewer_vertices.min(0).tolist(), "max": viewer_vertices.max(0).tolist()},

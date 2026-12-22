@@ -33,6 +33,19 @@ def load_selected_prior(depth_root: Path, image_path: Path) -> tuple[np.ndarray,
     return np.where(valid, depth, 0), np.where(valid, confidence.clip(0, 1), 0)
 
 
+def validate_training_priors(depth_root, image_paths):
+    """Require every file, but allow explicitly unsupported views for RGB training."""
+    supervised = 0
+    for path in tqdm(image_paths, desc="Validate selected training priors", unit="view"):
+        prior = load_selected_prior(depth_root, Path(path))
+        if prior is None:
+            raise ValueError(f"missing or empty selected depth prior file: {path}")
+        supervised += bool((prior[1] > 0).any())
+    if not supervised:
+        raise ValueError("scene has no valid confident depth prior")
+    return supervised, len(image_paths) - supervised
+
+
 def _rgb(path: Path, width: int, height: int, device: torch.device) -> torch.Tensor:
     from PIL import Image
 
@@ -147,6 +160,43 @@ def ssim(prediction, target):
     ).mean()
 
 
+def _make_strategy(config, cap, scene_scale, total_steps, fixed_count):
+    """Fixed-count refinement never creates or invokes a gsplat strategy."""
+    if fixed_count:
+        return None
+
+    from gsplat.strategy import MCMCStrategy
+
+    class SelectedMCMCStrategy(MCMCStrategy):
+        def _relocate_gs(self, params, optimizers, binoms):
+            if not config.get("mcmc_relocation", False):
+                return 0
+            return super()._relocate_gs(params, optimizers, binoms)
+
+    return SelectedMCMCStrategy(
+        cap_max=cap,
+        noise_lr=float(config.get("noise_lr", 5e5)) / scene_scale**2,
+        refine_start_iter=int(config.get("refine_start", 500)),
+        refine_stop_iter=int(config.get("refine_stop", total_steps * 0.8)),
+        refine_every=int(config.get("refine_every", 100)),
+        min_opacity=float(config.get("min_opacity", 0.005)),
+    )
+
+
+def _se3(delta):
+    """4x4 rigid transform from a small 6-vector (rotation vector, translation).
+
+    Second-order rotation series: corrections stay well under a few degrees, and this
+    form has well-defined gradients at zero (unlike normalising the axis)."""
+    w, translation = delta[:3], delta[3:]
+    zero = torch.zeros((), device=delta.device)
+    skew = torch.stack([zero, -w[2], w[1], w[2], zero, -w[0], -w[1], w[0], zero]).view(3, 3)
+    rotation = torch.eye(3, device=delta.device) + skew + 0.5 * (skew @ skew)
+    top = torch.cat([rotation, translation[:, None]], dim=1)
+    bottom = torch.tensor([[0.0, 0.0, 0.0, 1.0]], device=delta.device)
+    return torch.cat([top, bottom], dim=0)
+
+
 def train_splat(
     cameras,
     image_paths,
@@ -158,21 +208,22 @@ def train_splat(
     *,
     initial: GaussianModel | None = None,
     steps: int | None = None,
+    fixed_count: bool = False,
     logger=print,
 ) -> GaussianModel:
     """Optimize original RGB with gsplat and weighted inverse camera-Z supervision."""
     validate_config(config, steps)
     if not cameras or len(cameras) != len(image_paths):
         raise ValueError("need matching nonempty cameras and RGB paths")
+    if fixed_count and initial is None:
+        raise ValueError("fixed-count refinement requires an initial model")
     depth_weight = float(config.get("depth_weight", 0.06))
-    # Preflight every supervised frame: a missing provider must not become RGB-only.
+    supervised, rgb_only = 0, len(image_paths)
     if depth_weight > 0:
         if depth_root is None:
             raise ValueError("selected depth provider is required when depth_weight > 0")
-        for path in tqdm(image_paths, desc="Validate selected training priors", unit="view"):
-            prior = load_selected_prior(depth_root, Path(path))
-            if prior is None or not (prior[1] > 0).any():
-                raise ValueError(f"missing or empty selected depth prior: {path}")
+        supervised, rgb_only = validate_training_priors(depth_root, image_paths)
+    logger(f"training views: {supervised} depth-supervised, {rgb_only} RGB-only")
     if not torch.cuda.is_available():
         raise RuntimeError("3DGS training requires CUDA and gsplat's CUDA rasterizer")
     torch.manual_seed(int(config.get("seed", 0)))
@@ -221,27 +272,34 @@ def train_splat(
         name: torch.optim.Adam([parameter], lr=learning_rates[name], eps=1e-15)
         for name, parameter in model.params.items()
     }
-    from gsplat.strategy import MCMCStrategy
-
-    class SelectedMCMCStrategy(MCMCStrategy):
-        def _relocate_gs(self, params, optimizers, binoms):
-            if not config.get("mcmc_relocation", False):
-                return 0
-            return super()._relocate_gs(params, optimizers, binoms)
-
     cap = int(config.get("gaussian_count", 1_500_000))
     if model.count > cap:
         raise ValueError("initial Gaussian count exceeds training.gaussian_count")
-    strategy = SelectedMCMCStrategy(
-        cap_max=cap,
-        noise_lr=float(config.get("noise_lr", 5e5)) / scene_scale**2,
-        refine_start_iter=int(config.get("refine_start", 500)),
-        refine_stop_iter=int(config.get("refine_stop", total_steps * 0.8)),
-        refine_every=int(config.get("refine_every", 100)),
-        min_opacity=float(config.get("min_opacity", 0.005)),
-    )
-    strategy.check_sanity(model.params, optimizers)
-    strategy_state = strategy.initialize_state()
+    initial_count = model.count
+    strategy = _make_strategy(config, cap, scene_scale, total_steps, fixed_count)
+    if strategy is not None:
+        strategy.check_sanity(model.params, optimizers)
+        strategy_state = strategy.initialize_state()
+    # Optional per-camera refinements (both off by default):
+    # pose_opt: a small SE(3) correction left-multiplied onto each world-to-camera matrix,
+    #   absorbing residual pose error (metres / radians in the camera frame).
+    # appearance_opt: a per-image affine colour transform applied to the render only during
+    #   training, absorbing phone auto-exposure/white-balance changes; the saved splat is neutral.
+    pose_opt = bool(config.get("pose_opt", False))
+    appearance_opt = bool(config.get("appearance_opt", False))
+    pose_delta = torch.zeros(len(cameras), 6, device=device, requires_grad=True)
+    colour_affine = torch.zeros(len(cameras), 12, device=device, requires_grad=True)
+    extra_optimizers = []
+    if pose_opt:
+        extra_optimizers.append(
+            (torch.optim.Adam([pose_delta], lr=float(config.get("pose_opt_lr", 5e-5))),
+             int(config.get("pose_opt_start", 2000)))
+        )
+    if appearance_opt:
+        extra_optimizers.append(
+            (torch.optim.Adam([colour_affine], lr=float(config.get("appearance_lr", 1e-3))),
+             int(config.get("appearance_start", 1000)))
+        )
     rng = np.random.default_rng(int(config.get("seed", 0)))
     progress = tqdm(range(total_steps), desc="Gaussian training", unit="step")
     initial_loss = None
@@ -259,6 +317,8 @@ def train_splat(
         small_camera = camera.resized(width, height)
         k = torch.tensor(small_camera.intrinsics, dtype=torch.float32, device=device)
         pose = torch.tensor(camera.world_to_camera, dtype=torch.float32, device=device)
+        if pose_opt:
+            pose = _se3(pose_delta[index]) @ pose
         rgb, rendered_depth, alpha, render_info = render(
             model,
             pose,
@@ -268,7 +328,13 @@ def train_splat(
             near_plane=scene_scale * 0.001,
             sh_degree=min(degree, step // max(1, int(config.get("sh_interval", 1000)))),
         )
+        if appearance_opt:
+            affine = colour_affine[index]
+            matrix = torch.eye(3, device=device) + affine[:9].view(3, 3)
+            rgb = rgb @ matrix.T + affine[9:]
         loss = 0.8 * F.l1_loss(rgb, rgb_target) + 0.2 * (1 - ssim(rgb, rgb_target))
+        if pose_opt:
+            loss = loss + 1e-3 * pose_delta[index].square().sum()
         loss = loss + 0.01 * model.params["opacities"].sigmoid().mean()
         loss = loss + 0.01 * model.params["scales"].exp().mean() / scene_scale
         prior = (
@@ -276,7 +342,7 @@ def train_splat(
         )
         if depth_weight > 0 and prior is None:
             raise ValueError(f"required selected prior disappeared: {image_paths[index]}")
-        if prior is not None and depth_weight > 0:
+        if prior is not None and depth_weight > 0 and (prior[1] > 0).any():
             depth_array, confidence_array = prior
             loss = loss + depth_weight * depth_prior_loss(
                 rendered_depth,
@@ -292,18 +358,25 @@ def train_splat(
         for optimizer in optimizers.values():
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
+        for optimizer, start in extra_optimizers:
+            if step >= start:
+                optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
         with torch.no_grad():
             model.params["quats"].copy_(F.normalize(model.params["quats"], dim=-1))
             model.params["scales"].clamp_(max=float(np.log(scene_extent * 0.1)))
         # MCMC densification follows gsplat's own optimizer-state-aware parameter resizing.
-        strategy.step_post_backward(
-            model.params,
-            optimizers,
-            strategy_state,
-            step,
-            render_info,
-            optimizers["means"].param_groups[0]["lr"],
-        )
+        if strategy is not None:
+            strategy.step_post_backward(
+                model.params,
+                optimizers,
+                strategy_state,
+                step,
+                render_info,
+                optimizers["means"].param_groups[0]["lr"],
+            )
+        if fixed_count and model.count != initial_count:
+            raise RuntimeError("Gaussian count changed during fixed-count refinement")
         for name, optimizer in optimizers.items():
             if optimizer.param_groups[0]["params"][0] is not model.params[name]:
                 raise RuntimeError("MCMC optimizer parameter handoff is inconsistent")
@@ -316,14 +389,19 @@ def train_splat(
     logger(f"training completed {total_steps} steps, {model.count} Gaussians (cap {cap})")
     save_ply(output / "scene.ply", model)
     camera_rows = []
-    for camera in cameras:
+    for index, camera in enumerate(cameras):
+        camera_to_world = np.asarray(camera.camera_to_world, dtype=np.float64)
+        if pose_opt:
+            with torch.no_grad():
+                delta = _se3(pose_delta[index]).double().cpu().numpy()
+            camera_to_world = camera_to_world @ np.linalg.inv(delta)
         camera_rows.append(
             {
                 "name": camera.name,
                 "width": camera.width,
                 "height": camera.height,
                 "intrinsics": np.asarray(camera.intrinsics).tolist(),
-                "camera_to_world": np.asarray(camera.camera_to_world).tolist(),
+                "camera_to_world": camera_to_world.tolist(),
             }
         )
     (output / "cameras.json").write_text(json.dumps(camera_rows, indent=2) + "\n")
@@ -335,6 +413,8 @@ def train_splat(
                 "depth_prior": "selected depth files only"
                 if depth_weight
                 else "disabled explicitly",
+                "depth_supervised_views": supervised,
+                "rgb_only_views": rgb_only,
                 "gaussian_cap": cap,
                 "final_loss": float(loss.detach()),
                 "initial_loss": initial_loss,

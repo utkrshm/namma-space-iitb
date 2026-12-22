@@ -21,12 +21,12 @@ from ..camera_config import SfmConfig
 from ..camera_contracts import Camera, write_text_atomic
 from .features import build_pairs, extract_features, global_descriptors, load_features, match_pairs
 from .loops import check_loops
-from .mapping import build_database, run_mapper, undistort
+from .mapping import build_database, run_mapper, supplied_intrinsics, undistort
 
 
-def _solve(folder, images, frames, features, matches, config, mapper):
-    database = build_database(folder, images, frames, features, matches, config)
-    return run_mapper(folder, database, images, mapper)
+def _solve(folder, images, frames, features, matches, config, mapper, calibrated=False):
+    database = build_database(folder, images, frames, features, matches, config, calibrated)
+    return run_mapper(folder, database, images, mapper, calibrated)
 
 
 def continuity(model, frames):
@@ -71,17 +71,24 @@ def _quality(models, frames, video):
     return (round(share, 2), -error)
 
 
-def _map_with_fallbacks(output, images, frames, features, matches, config):
+def _map_with_fallbacks(output, images, frames, features, matches, config, calibrated=False):
     other = "incremental" if config.mapper == "global" else "global"
     attempts = [(config.camera_model, config.mapper), (config.camera_model, other)]
-    if config.fisheye_fallback and config.camera_model != "OPENCV_FISHEYE":
+    if not calibrated and config.fisheye_fallback and config.camera_model != "OPENCV_FISHEYE":
         attempts.append(("OPENCV_FISHEYE", config.mapper))
     video = all(f.get("timestamp_s") is not None for f in frames)
     best, best_key, best_folder, tried = [], None, output, {}
     for number, (lens, mapper) in enumerate(attempts):
         folder = output if number == 0 else output / f"retry_{lens.lower()}_{mapper}"
         models = _solve(
-            folder, images, frames, features, matches, replace(config, camera_model=lens), mapper
+            folder,
+            images,
+            frames,
+            features,
+            matches,
+            replace(config, camera_model=lens),
+            mapper,
+            calibrated,
         )
         key = _quality(models, frames, video)
         check = continuity(models[0], frames) if models and video else {}
@@ -130,17 +137,42 @@ def solve_cameras(frames_dir, output_dir, config=None, device="cuda:0"):
     config = config or SfmConfig()
     logger = logging.getLogger(__name__)
     frames_dir, output = Path(frames_dir).resolve(), Path(output_dir).resolve()
+    # A direct visual solve does not verify PocketTrack, even when reusing a scene directory.
+    (output / "pockettrack_report.json").unlink(missing_ok=True)
     listing_path = frames_dir / "frames.json"
     listing = json.loads(listing_path.read_text())
     frames, images = listing["frames"], frames_dir / "images"
     if len(frames) < 3:
         raise ValueError("SfM requires at least three ingested frames")
+    calibrated = listing.get("kind") == "pockettrack" or any("pockettrack" in f for f in frames)
+    feature_paths = {}
+    if calibrated:
+        from PIL import Image
+
+        for frame in frames:
+            supplied_intrinsics(frame)
+            original = images / frame["name"]
+            enhanced = frames_dir / "features_images" / frame["name"]
+            feature_paths[frame["name"]] = enhanced if enhanced.is_file() else original
+            for path in {original, feature_paths[frame["name"]]}:
+                with Image.open(path) as image:
+                    if image.size != (frame["width"], frame["height"]):
+                        raise ValueError(f"image dimensions do not match calibration: {path}")
     # Invalidate feature/database caches when either frames or configuration changes.
     digest = hashlib.sha256(listing_path.read_bytes())
     for frame in frames:
         stat = (images / frame["name"]).stat()
         digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
-    inputs = {"frames_hash": digest.hexdigest(), "config": asdict(config)}
+        if calibrated:
+            path = feature_paths[frame["name"]]
+            stat = path.stat()
+            digest.update(f"{path}:{stat.st_size}:{stat.st_mtime_ns}".encode())
+    inputs = {
+        "frames_hash": digest.hexdigest(),
+        "config": asdict(config),
+        "calibrated_pockettrack": calibrated,
+        "schema": 2,
+    }
     report_path, inputs_path = output / "report.json", output / "inputs.json"
     same_inputs = inputs_path.exists() and json.loads(inputs_path.read_text()) == inputs
     if same_inputs and report_path.exists() and (output / "undistorted" / "sparse").exists():
@@ -157,11 +189,20 @@ def solve_cameras(frames_dir, output_dir, config=None, device="cuda:0"):
     logger.info("Extracting ALIKED features for %d frames on %s", len(names), device)
     start = time.perf_counter()
     cache = output / "features"
-    extract_features(images, names, cache, config, device)
+    extract_features(images, names, cache, config, device, feature_paths if calibrated else None)
     features = load_features(cache, names)
-    logger.info("Computing DINOv2 retrieval descriptors")
-    descriptors = global_descriptors(images, names, cache, config, device)
-    pairs = build_pairs(descriptors, config)
+    if config.retrieval_top_k:
+        logger.info("Computing DINOv2 retrieval descriptors")
+        descriptors = global_descriptors(
+            images, names, cache, config, device, feature_paths if calibrated else None
+        )
+        pairs = build_pairs(descriptors, config)
+    else:
+        pairs = [
+            (i, j, "sequential")
+            for i in range(len(names))
+            for j in range(i + 1, min(len(names), i + 1 + config.sequential_window))
+        ]
     logger.info("Matching %d sequential/retrieval pairs with LightGlue", len(pairs))
     matches, pair_records = match_pairs(cache, features, pairs, config, device)
     timings["matching_s"] = time.perf_counter() - start
@@ -172,7 +213,7 @@ def solve_cameras(frames_dir, output_dir, config=None, device="cuda:0"):
         logger.info("Checking retrieval loops against sequential-only reference")
         sequential = {k: v for k, v in matches.items() if kinds[k] == "sequential"}
         reference = _solve(
-            output / "reference", images, frames, features, sequential, config, "global"
+            output / "reference", images, frames, features, sequential, config, "global", calibrated
         )
         matches, loop_summary = check_loops(
             matches,
@@ -188,7 +229,9 @@ def solve_cameras(frames_dir, output_dir, config=None, device="cuda:0"):
     timings["loop_check_s"] = time.perf_counter() - start
     start = time.perf_counter()
     logger.info("Mapping camera trajectory with %s and calibrated fallbacks", config.mapper)
-    models, tried = _map_with_fallbacks(output, images, frames, features, matches, config)
+    models, tried = _map_with_fallbacks(
+        output, images, frames, features, matches, config, calibrated
+    )
     if not models:
         raise RuntimeError("SfM registered no images; the video may lack texture or overlap")
     timings["mapping_s"] = time.perf_counter() - start
@@ -199,6 +242,12 @@ def solve_cameras(frames_dir, output_dir, config=None, device="cuda:0"):
     report = {
         "config": asdict(config),
         "frames": len(frames),
+        "feature_images": {
+            "enhanced_paths": sum(path != images / name for name, path in feature_paths.items()),
+            "original_paths": (len(frames) - len(feature_paths))
+            + sum(path == images / name for name, path in feature_paths.items()),
+        },
+        "fixed_supplied_intrinsics": calibrated,
         "pairs": {
             "sequential": sum(p["kind"] == "sequential" for p in pair_records),
             "retrieval_candidates": sum(p["kind"] == "retrieval" for p in pair_records),
@@ -215,6 +264,81 @@ def solve_cameras(frames_dir, output_dir, config=None, device="cuda:0"):
     }
     write_text_atomic(report_path, json.dumps(report, indent=2) + "\n")
     return report
+
+
+def build_matching_database(frames_dir, output_dir, config=None, device="cuda:0"):
+    """Build calibrated ALIKED/LightGlue matches without running a camera mapper."""
+    import shutil
+
+    from .features import build_pairs, extract_features, load_features, match_pairs
+
+    config = config or SfmConfig()
+    frames_dir, output = Path(frames_dir).resolve(), Path(output_dir).resolve()
+    listing_path = frames_dir / "frames.json"
+    listing = json.loads(listing_path.read_text())
+    frames = listing["frames"]
+    if len(frames) < 2:
+        raise ValueError("fixed-pose reconstruction requires at least two frames")
+
+    from PIL import Image
+
+    images = frames_dir / "images"
+    feature_paths = {}
+    for frame in frames:
+        supplied_intrinsics(frame)
+        original = images / frame["name"]
+        enhanced = frames_dir / "features_images" / frame["name"]
+        feature_paths[frame["name"]] = enhanced if enhanced.is_file() else original
+        for path in {original, feature_paths[frame["name"]]}:
+            with Image.open(path) as image:
+                if image.size != (frame["width"], frame["height"]):
+                    raise ValueError(f"image dimensions do not match calibration: {path}")
+
+    cache = output / "features"
+    output.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(listing_path.read_bytes())
+    for frame in frames:
+        image_path = feature_paths[frame["name"]]
+        digest.update(frame["name"].encode())
+        digest.update(image_path.read_bytes())
+    digest.update(json.dumps(asdict(config), sort_keys=True).encode())
+    fingerprint = digest.hexdigest()
+    stamp = output / "inputs.json"
+    if not stamp.exists() or json.loads(stamp.read_text()).get("fingerprint") != fingerprint:
+        shutil.rmtree(cache, ignore_errors=True)
+        shutil.rmtree(output / "database", ignore_errors=True)
+    extract_features(
+        images,
+        [frame["name"] for frame in frames],
+        cache,
+        config,
+        device,
+        feature_paths,
+    )
+    features = load_features(cache, [frame["name"] for frame in frames])
+    if config.retrieval_top_k:
+        from .features import global_descriptors
+
+        descriptors = global_descriptors(
+            images, [frame["name"] for frame in frames], cache, config, device, feature_paths
+        )
+        pairs = build_pairs(descriptors, config)
+    else:
+        pairs = [
+            (i, j, "sequential")
+            for i in range(len(frames))
+            for j in range(i + 1, min(len(frames), i + 1 + config.sequential_window))
+        ]
+    matches, pair_records = match_pairs(cache, features, pairs, config, device)
+    if len(matches) == 0:
+        raise RuntimeError("ALIKED/LightGlue found no verified frame pairs")
+    database = build_database(output / "database", images, frames, features, matches, config, True)
+    stamp.write_text(json.dumps({"fingerprint": fingerprint}, indent=2) + "\n")
+    return database, {
+        "pairs_considered": len(pair_records),
+        "pairs_verified": len(matches),
+        "raw_matches": sum(record["raw_matches"] for record in pair_records),
+    }
 
 
 @dataclass

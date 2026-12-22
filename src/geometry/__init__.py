@@ -76,17 +76,21 @@ def fuse_rgbd(cameras, image_paths, depth_root, output, config, logger=print):
         color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8,
     )
     integrated = 0
+    missing = 0
+    empty = 0
     for index in tqdm(range(0, len(cameras), stride), desc="RGB-D TSDF fusion", unit="view"):
         camera = cameras[index]
         image_path = Path(image_paths[index])
         prior = selected_depth(depth_root, image_path)
         if prior is None:
+            missing += 1
             continue
         depth, confidence = prior
         min_confidence = float(config.get("min_confidence", 0.05))
         valid = (depth > 0) & (depth < max_depth) & (confidence >= min_confidence)
         depth = np.where(valid, depth, 0).astype(np.float32)
         if not valid.any():
+            empty += 1
             continue
         from PIL import Image
 
@@ -125,6 +129,8 @@ def fuse_rgbd(cameras, image_paths, depth_root, output, config, logger=print):
     _write_mesh(mesh, output)
     report = {
         "integrated_views": integrated,
+        "missing_views": missing,
+        "empty_views": empty,
         "input": "original RGB + depth/selected/*.npz",
         "depth_units": "SfM camera-Z units",
         "voxel_size": voxel_size,
@@ -138,6 +144,7 @@ def fuse_rgbd(cameras, image_paths, depth_root, output, config, logger=print):
     }
     (output / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
     logger(
-        f"fused {integrated} RGB-D views: {raw_triangles} input triangles, "
+        f"fused {integrated} RGB-D views (missing {missing}, empty {empty}): "
+        f"{raw_triangles} input triangles, "
         f"{len(mesh.triangles)} exported triangles ({decimation_method}, budget {max_triangles})"
     )

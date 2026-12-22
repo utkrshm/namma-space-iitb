@@ -75,7 +75,33 @@ def _calibrate_focal(database_path, min_inliers=100):
     return result
 
 
-def build_database(folder: Path, images, frames, features, matches, config):
+def supplied_intrinsics(frame):
+    """Integer-centred, already resized/rotated PINHOLE intrinsics from ingest."""
+    intrinsics = frame.get("intrinsics")
+    if not isinstance(intrinsics, dict):
+        raise ValueError(f"missing calibrated intrinsics for {frame['name']}")
+    try:
+        fx, fy, cx, cy = (float(intrinsics[k]) for k in ("fx", "fy", "cx", "cy"))
+        pockettrack = frame.get("pockettrack")
+        zoom_value = frame.get("zoom")
+        if zoom_value is None and isinstance(pockettrack, dict):
+            zoom_value = pockettrack.get("zoom")
+        zoom = float(zoom_value)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"invalid intrinsics or zoom for {frame['name']}") from exc
+    if not np.isfinite([fx, fy, cx, cy, zoom]).all() or min(fx, fy) <= 0:
+        raise ValueError(f"invalid intrinsics or zoom for {frame['name']}")
+    if abs(zoom - 1) > 1e-4:
+        raise ValueError(f"unsupported PocketTrack zoom {zoom} for {frame['name']}; calibrate zoom")
+    for key in ("distortion", "distortion_coefficients", "k1", "k2", "p1", "p2"):
+        if key in intrinsics and np.any(np.asarray(intrinsics[key]) != 0):
+            raise ValueError(f"unsupported distortion metadata {key} for {frame['name']}")
+    if not (0 <= cx < frame["width"] and 0 <= cy < frame["height"]):
+        raise ValueError(f"principal point outside image for {frame['name']}")
+    return fx, fy, cx + 0.5, cy + 0.5
+
+
+def build_database(folder: Path, images, frames, features, matches, config, calibrated=False):
     import pycolmap
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -86,6 +112,7 @@ def build_database(folder: Path, images, frames, features, matches, config):
         "min_inliers": config.min_inliers,
         "ransac_px": config.ransac_px,
         "estimate_focal": config.estimate_focal,
+        "calibration": [list(supplied_intrinsics(f)) for f in frames] if calibrated else None,
     }
     if database_path.exists() and stamp_path.exists():
         if json.loads(stamp_path.read_text()).get("inputs") == stamp:
@@ -93,13 +120,17 @@ def build_database(folder: Path, images, frames, features, matches, config):
     stamp_path.unlink(missing_ok=True)
     database_path.unlink(missing_ok=True)
     names = [f["name"] for f in frames]
-    sizes = {(f["width"], f["height"]) for f in frames}
+    groups = {}
+    for frame in frames:
+        params = supplied_intrinsics(frame) if calibrated else None
+        groups.setdefault((frame["width"], frame["height"], params), []).append(frame["name"])
     pycolmap.Database.open(database_path).close()
-    for width, height in sorted(sizes):
-        subset = [f["name"] for f in frames if (f["width"], f["height"]) == (width, height)]
+    for (width, height, params), subset in groups.items():
         options = pycolmap.ImageReaderOptions(
-            camera_model=config.camera_model,
-            camera_params=camera_params(width, height, config.camera_model),
+            camera_model="PINHOLE" if calibrated else config.camera_model,
+            camera_params=",".join(map(str, params))
+            if calibrated
+            else camera_params(width, height, config.camera_model),
         )
         pycolmap.import_images(database_path, images, pycolmap.CameraMode.SINGLE, subset, options)
     with pycolmap.Database.open(database_path) as database:
@@ -115,7 +146,7 @@ def build_database(folder: Path, images, frames, features, matches, config):
     verification.ransac.max_error = 2 * config.ransac_px
     pycolmap.verify_matches(database_path, pairs_path, verification)
     focal = {}
-    if config.estimate_focal:
+    if config.estimate_focal and not calibrated:
         focal = _calibrate_focal(database_path)
         if any(entry["replaced"] for entry in focal.values()):
             with pycolmap.Database.open(database_path) as database:
@@ -125,7 +156,7 @@ def build_database(folder: Path, images, frames, features, matches, config):
     return database_path
 
 
-def run_mapper(folder, database_path, images, mapper):
+def run_mapper(folder, database_path, images, mapper, calibrated=False):
     import pycolmap
 
     sparse = folder / "sparse"
@@ -133,10 +164,23 @@ def run_mapper(folder, database_path, images, mapper):
         shutil.rmtree(sparse)
     sparse.mkdir(parents=True)
     if mapper == "global":
-        models = pycolmap.global_mapping(database_path, images, sparse)
+        options = pycolmap.GlobalPipelineOptions()
+        if calibrated:
+            options.mapper.bundle_adjustment.refine_focal_length = False
+            options.mapper.bundle_adjustment.refine_principal_point = False
+            options.mapper.bundle_adjustment.refine_extra_params = False
+            options.mapper.bundle_adjustment.ceres.use_gpu = False
+            options.mapper.global_positioning.use_gpu = False
+        models = pycolmap.global_mapping(database_path, images, sparse, options=options)
     elif mapper == "incremental":
         options = pycolmap.IncrementalPipelineOptions()
         options.ba_global_function_tolerance = 1e-6
+        if calibrated:
+            options.ba_refine_focal_length = False
+            options.ba_refine_principal_point = False
+            options.ba_refine_extra_params = False
+            options.mapper.abs_pose_refine_focal_length = False
+            options.mapper.abs_pose_refine_extra_params = False
         models = pycolmap.incremental_mapping(database_path, images, sparse, options)
     else:
         raise ValueError(f"Unknown mapper {mapper}")

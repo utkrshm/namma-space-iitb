@@ -35,27 +35,48 @@ def model_camera(camera, metres_per_unit=1.0):
 
 
 def choose_sources(solution, count=7, min_angle=1.0, max_angle=45.0):
-    """Rank shared tracks by their actual triangulation angle, reject zero baseline."""
+    """Rank shared tracks by their actual triangulation angle, reject zero baseline.
+
+    For every view i, each other view j scores one vote per shared track whose rays from
+    the two camera centres meet at an angle in [min_angle, max_angle] degrees. Returns,
+    per view, up to `count` source views ordered by votes, then index. Vectorized by
+    track length; equivalent to looping over all ordered view pairs of every track.
+    """
     if count < 2:
         raise ValueError("MVSAnywhere requires at least two source views")
-    centres = np.stack([c.centre for c in solution.cameras])
-    scores = [{} for _ in centres]
-    for point, views in zip(solution.points, solution.point_views, strict=True):
-        views = np.unique(views).astype(int)
-        rays = point - centres[views]
-        norm = np.linalg.norm(rays, axis=1)
-        for a, i in enumerate(views):
-            for b, j in enumerate(views):
-                if (
-                    i == j
-                    or norm[a] <= 0
-                    or norm[b] <= 0
-                    or np.linalg.norm(centres[i] - centres[j]) < 1e-8
-                ):
-                    continue
-                angle = np.degrees(
-                    np.arccos(np.clip(np.dot(rays[a], rays[b]) / (norm[a] * norm[b]), -1, 1))
-                )
-                if min_angle <= angle <= max_angle:
-                    scores[i][int(j)] = scores[i].get(int(j), 0) + 1
-    return [sorted(score, key=lambda j: (-score[j], j))[:count] for score in scores]
+    centres = np.stack([c.centre for c in solution.cameras]).astype(np.float64)
+    n = len(centres)
+    points = np.asarray(solution.points, dtype=np.float64).reshape(-1, 3)
+    tracks = [np.unique(np.asarray(v)).astype(np.int64) for v in solution.point_views]
+    lengths = np.array([len(t) for t in tracks], dtype=np.int64)
+    votes = np.zeros(n * n, dtype=np.int64)
+    for length in np.unique(lengths):
+        if length < 2:
+            continue
+        members = np.flatnonzero(lengths == length)
+        for chunk in np.array_split(members, max(1, len(members) * length * length // 4_000_000)):
+            views = np.stack([tracks[k] for k in chunk])  # (m, L)
+            rays = points[chunk, None, :] - centres[views]  # (m, L, 3)
+            norm = np.linalg.norm(rays, axis=2)
+            dots = np.einsum("mad,mbd->mab", rays, rays)
+            denominator = norm[:, :, None] * norm[:, None, :]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                angle = np.degrees(np.arccos(np.clip(dots / denominator, -1, 1)))
+            baseline = np.linalg.norm(centres[views][:, :, None] - centres[views][:, None], axis=3)
+            ok = (
+                (norm[:, :, None] > 0)
+                & (norm[:, None, :] > 0)
+                & (baseline >= 1e-8)
+                & (angle >= min_angle)
+                & (angle <= max_angle)
+            )
+            ok &= ~np.eye(length, dtype=bool)[None]
+            m, a, b = np.nonzero(ok)
+            votes += np.bincount(views[m, a] * n + views[m, b], minlength=n * n)
+    votes = votes.reshape(n, n)
+    plan = []
+    for i in range(n):
+        candidates = np.flatnonzero(votes[i])
+        order = np.lexsort((candidates, -votes[i, candidates]))
+        plan.append([int(j) for j in candidates[order][:count]])
+    return plan

@@ -178,7 +178,20 @@ def test_real_rgbd_fusion_preserves_depth_and_color(tmp_path):
     assert (output / "mesh.glb").stat().st_size > 100
 
 
-def test_real_blocks_then_joint_training(tmp_path):
+def test_real_blocks_then_joint_training(tmp_path, monkeypatch):
+    from plyfile import PlyData
+
+    import src.training.train as training
+
+    make_strategy = training._make_strategy
+    strategies = []
+
+    def record_strategy(*args, **kwargs):
+        strategy = make_strategy(*args, **kwargs)
+        strategies.append(strategy)
+        return strategy
+
+    monkeypatch.setattr(training, "_make_strategy", record_strategy)
     data = scene(tmp_path)
     model = train_in_blocks(
         data,
@@ -194,6 +207,92 @@ def test_real_blocks_then_joint_training(tmp_path):
         },
         tmp_path / "depth",
     )
-    assert 0 < model.count <= 100
+    assert strategies[0] is not None and strategies[1] is not None and strategies[2] is None
+    blocks = [
+        PlyData.read(tmp_path / "training" / "blocks" / str(i) / "scene.ply") for i in range(2)
+    ]
+    merged = PlyData.read(tmp_path / "training" / "blocks" / "merged.ply")
+    assert model.count == len(merged["vertex"]) == sum(len(block["vertex"]) for block in blocks)
+    assert 0 < model.count <= 200
+    merged_x = np.asarray(merged["vertex"]["x"])
+    assert not np.array_equal(model.params["means"][:, 0].detach().cpu().numpy(), merged_x)
     assert (tmp_path / "training" / "blocks" / "merged.ply").is_file()
     assert len(json.loads((tmp_path / "training" / "cameras.json").read_text())) == 2
+
+
+def test_real_fixed_count_preserves_low_opacity_gaussians_with_relocation_enabled(tmp_path):
+    from plyfile import PlyData
+
+    data = scene(tmp_path)
+    initial = _initial_model(data.points, data.colors, 100, 0, "cpu")
+    with torch.no_grad():
+        initial.params["opacities"].fill_(-8)
+    original_count = initial.count
+    output = tmp_path / "joint"
+
+    trained = train_splat(
+        data.cameras,
+        data.image_paths,
+        data.points,
+        data.colors,
+        output,
+        {
+            "gaussian_count": 200,
+            "sh_degree": 0,
+            "resolution": 32,
+            "depth_weight": 0,
+            "mcmc_relocation": True,
+            "refine_start": 0,
+            "refine_stop": 10,
+            "refine_every": 1,
+            "min_opacity": 0.005,
+        },
+        None,
+        initial=initial,
+        fixed_count=True,
+        steps=3,
+    )
+
+    assert trained.count == original_count
+    vertices = PlyData.read(output / "scene.ply")["vertex"]
+    assert len(vertices) == original_count
+    assert np.all(vertices["opacity"] < np.log(0.005 / (1 - 0.005)))
+
+
+def test_real_cuda_pose_and_appearance_refinement(tmp_path):
+    """Per-camera pose and colour corrections receive gradients and keep the model finite."""
+    assert torch.cuda.is_available()
+    data = scene(tmp_path)
+    trained = train_splat(
+        data.cameras,
+        data.image_paths,
+        data.points,
+        data.colors,
+        tmp_path / "training",
+        {
+            "steps": 20,
+            "sh_degree": 0,
+            "gaussian_count": 125,
+            "resolution": 32,
+            "refine_start": 0,
+            "refine_stop": 10,
+            "refine_every": 2,
+            "noise_lr": 0,
+            "pose_opt": True,
+            "pose_opt_start": 5,
+            "pose_opt_lr": 1e-3,
+            "appearance_opt": True,
+            "appearance_start": 5,
+        },
+        tmp_path / "depth",
+    )
+    assert all(torch.isfinite(value).all() for value in trained.params.values())
+    rows = json.loads((tmp_path / "training" / "cameras.json").read_text())
+    moved = [
+        np.abs(np.asarray(row["camera_to_world"]) - camera.camera_to_world).max()
+        for row, camera in zip(rows, data.cameras, strict=True)
+    ]
+    assert 0 < max(moved) < 0.1
+    for row in rows:
+        rotation = np.asarray(row["camera_to_world"])[:3, :3]
+        np.testing.assert_allclose(rotation @ rotation.T, np.eye(3), atol=1e-4)

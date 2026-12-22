@@ -130,6 +130,16 @@ def compute_depth(solution, folder, config, logger):
     del model
     release_memory()
 
+    return fuse_cached_depth(solution, folder, config, logger, shapes, plan, paths)
+
+
+def fuse_cached_depth(solution, folder, config, logger, shapes, plan, paths):
+    """Fuse already inferred maps; caller must validate their provenance first."""
+    folder = Path(folder)
+    cfg = config.get("depth", {})
+    unit = float(cfg.get("metres_per_unit", 1.0))
+    stems = [p.stem for p in solution.image_paths]
+    (folder / "selected").mkdir(parents=True, exist_ok=True)
     per_camera = [[] for _ in stems]
     for point, views in enumerate(solution.point_views):
         for view in views:
@@ -164,7 +174,7 @@ def compute_depth(solution, folder, config, logger):
             radius=int(cfg.get("reflective_fill_radius", 16)),
         )
         if not np.isfinite(selected["depth"]).any():
-            raise ValueError(f"{stem}: no valid depth after actual inference and alignment")
+            logger.warning("%s: no valid depth; retaining unsupported view", stem)
         save_npz(folder / "selected" / f"{stem}.npz", **selected)
         records.append(
             {
@@ -177,6 +187,11 @@ def compute_depth(solution, folder, config, logger):
                 "mono_fit": mono_fit,
                 "silica_fit": silica_fit,
                 "valid": int(np.isfinite(selected["depth"]).sum()),
+                "unsupported_reason": (
+                    "no valid stereo or aligned monocular/reflective support"
+                    if not np.isfinite(selected["depth"]).any()
+                    else None
+                ),
                 "counts": {str(code): int((selected["source"] == code).sum()) for code in range(5)},
                 "selected_sha256": sha256(folder / "selected" / f"{stem}.npz"),
             }
@@ -228,6 +243,7 @@ def compute_depth(solution, folder, config, logger):
         "models": provenance,
         "config": cfg,
         "frames": records,
+        "unsupported_views": sum(record["valid"] == 0 for record in records),
     }
     temporary = folder / "manifest.tmp"
     temporary.write_text(json.dumps(manifest, indent=2, allow_nan=False) + "\n")

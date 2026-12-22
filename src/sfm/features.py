@@ -12,7 +12,9 @@ from ..camera_config import SfmConfig
 from ..camera_contracts import write_atomic, write_text_atomic
 
 
-def extract_features(images: Path, names: list[str], cache: Path, config: SfmConfig, device: str):
+def extract_features(
+    images: Path, names: list[str], cache: Path, config: SfmConfig, device: str, image_paths=None
+):
     import torch
     from lightglue import ALIKED
 
@@ -31,7 +33,8 @@ def extract_features(images: Path, names: list[str], cache: Path, config: SfmCon
                 .eval()
                 .to(device)
             )
-        rgb = cv2.cvtColor(cv2.imread(str(images / name)), cv2.COLOR_BGR2RGB)
+        image_path = image_paths[name] if image_paths is not None else images / name
+        rgb = cv2.cvtColor(cv2.imread(str(image_path)), cv2.COLOR_BGR2RGB)
         tensor = torch.from_numpy(rgb).permute(2, 0, 1).float().div(255).to(device)
         with torch.inference_mode():
             feature = extractor.extract(tensor, resize=config.feature_long_side)
@@ -53,7 +56,7 @@ def load_features(cache, names):
     return features
 
 
-def global_descriptors(images, names, cache, config, device):
+def global_descriptors(images, names, cache, config, device, image_paths=None):
     path = cache / "descriptors.npy"
     if path.exists():
         cached = np.load(path)
@@ -68,7 +71,10 @@ def global_descriptors(images, names, cache, config, device):
     descriptors = []
     with torch.inference_mode():
         for start in range(0, len(names), 16):
-            batch = [Image.open(images / n).convert("RGB") for n in names[start : start + 16]]
+            batch = [
+                Image.open(image_paths[n] if image_paths is not None else images / n).convert("RGB")
+                for n in names[start : start + 16]
+            ]
             inputs = processor(images=batch, return_tensors="pt").to(device)
             output = model(**inputs).last_hidden_state[:, 0]
             descriptors.append(torch.nn.functional.normalize(output, dim=-1).cpu().numpy())

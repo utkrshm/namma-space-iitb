@@ -41,9 +41,13 @@ The diagram describes data dependencies; execution is sequential and subprocess-
 
 PyAV decodes the input video. Optical flow, temporal spacing, and image sharpness select frames. Saved RGB images retain source frame indices, timestamps, dimensions, and selection metadata. Downstream stages consume the frame manifest rather than guessing ordering from filenames.
 
+PocketTrack input is a directory with `track.json`, `meta.json`, and one referenced video. Its selected frames additionally record source frame ID, video PTS, raw pose and quaternion, tracking state, zoom, and transformed intrinsics. Frame-index pairing is provisional and is checked against visual reconstruction; weak tracking is retained by default and lost tracking excluded. Selective CLAHE writes feature-only images alongside unchanged RGB. PocketTrack selection has no capture-wide 500-frame limit; the training block limit is separate.
+
 ### 2. Camera reconstruction
 
 ALIKED extracts features; LightGlue matches sequential and DINOv2-retrieved image pairs. COLMAP/GLOMAP reconstructs cameras and sparse tracks and produces undistorted RGB images. Registered finite cameras are retained without a minimum 30-linked-point admission rule. The trajectory-isolation filter remains active for timestamped video.
+
+For PocketTrack, feature matching uses supplied pixel calibration and feature-only images. Tracks are triangulated directly from the imported fixed camera poses; no independently estimated visual camera trajectory is required. The handoff checks the image identities, camera matrices and point-track links and reports reprojection and support. A pre-triangulated model can be reused when explicitly configured and validated against the ingest and match database. The supplied pose convention, image/pose index pairing, unit zoom, and pinhole calibration remain assumptions. Low reprojection error on triangulated observations alone does not independently validate these assumptions.
 
 ### 3. Shared depth preparation
 
@@ -59,13 +63,17 @@ Open3D integrates original RGB and selected camera-Z depth into a TSDF using the
 
 Normal 3DGS uses gsplat CUDA rasterization, unique sparse-point initialization, photometric L1/SSIM supervision, and confidence-weighted inverse camera-Z supervision. MCMC densification grows the model within the configured Gaussian cap; relocation is disabled by default. Training writes standard Gaussian PLY and camera metadata. The alternative training configuration is documented in `config.toml`.
 
+Block mode partitions cameras into blocks of at most 500 views including overlap, with up to 1.5M Gaussians per block. The merge retains all trained Gaussians and writes `training/blocks/merged.ply`. Joint refinement uses a maximum of the per-block cap times the number of blocks and keeps the merged count fixed: no splitting, pruning, relocation, or reallocation. It checks estimated GPU memory against the available device capacity; it does not reduce the model to make it fit. Joint optimization is not yet resumable from the saved merge.
+
 No plane-fitting, plane replacement, or plane-supervision stage is included. Unsupported nonzero normal-supervision settings are rejected rather than ignored.
 
 ### 6. Navigation and semantic labeling
 
-Median camera up and a supported below-camera height distribution define one scene frame without plane fitting. Camera-height normalization is an approximate scale convention, not a metric survey. The independently reconstructed mesh supplies floor support and body-height obstacles. Navigation uses walkable components, clearance, and wall-constrained room partitioning.
+Median camera up and a supported below-camera height distribution define one scene frame without plane fitting. Camera-height normalization is an approximate scale convention, not a metric survey. The independently reconstructed mesh supplies floor support and body-height obstacles, both measured from a local floor height per grid cell (`src/bundle/navigation.py`): up-facing mesh under each capture camera, the camera height where the mesh has none, smoothed over the grid and exported as `grid.floor`, so slow vertical drift does not break navigation. The walk grid adds the capture path widened by 0.4 m and keeps one connected component holding every capture camera (separate pieces joined by reported narrow bridges); `walkable.png` is that grid filled and grown by 1.2 m. The collider clears mesh at body height within 0.25 m of the path, is decimated to at most 2M triangles, and gets floor quads where the walk grid has no mesh floor; `meta.start` is the first well-cleared capture camera, facing along the path. Navigation uses walkable components and clearance; mesh partitions are not used for semantic room assignment.
 
-Qwen3.5-4B loads the provisioned snapshot with NF4 double quantization. Neighboring capture frames provide context; per-image room/zone predictions are voted within geometric regions. Object boxes are lifted through selected depth and calibrated camera rays, then deduplicated spatially. Raw answers, observed evidence, thumbnails, unlocalized detections, and room votes remain inspectable. `labeling.special_instructions` is appended verbatim to the actual model prompt.
+A successful PocketTrack SfM manifest instead declares floor-anchor world coordinates in metres and +Y up; the floor height still comes from the geometry. The transform preserves metric scale rather than applying camera-height normalization. `depth.metres_per_unit` must be 1 for this mode. The declared metric scale is inherited from the scan, not independently surveyed.
+
+Qwen3.5-4B loads the provisioned snapshot with NF4 double quantization. Neighboring capture frames provide context; consecutive matching image-predicted zones form semantic groups without mesh-based membership. Unknown zones remain unassigned. Viewer polygons are approximate camera-path bounding boxes, not measured room boundaries, and may overlap. Object boxes are lifted through selected depth and calibrated camera rays, then deduplicated spatially. Raw answers, observed evidence, thumbnails, unlocalized detections, and room votes remain inspectable. `labeling.special_instructions` is appended verbatim to the actual model prompt. `labeling.max_mesh_triangles` controls the separate mesh-navigation preparation guard (default 2M).
 
 ### 7. Website packaging
 
@@ -112,3 +120,6 @@ A 30-second segment of `vyas-room.mp4` (source interval 60–90 seconds; exporte
 | Bundle | 118.81 s |
 
 The run registered all 32 cameras, exported a 443,816-triangle independent mesh and a 3,704-Gaussian splat, and localized eight POIs in one labeled room. These assets were also tested in the separate private Aholo website, which loaded the scene and planned a supported room route. The 150-step splat remains visibly blurry with gaps; this validates execution and consumer compatibility, not final reconstruction quality or complete navigation coverage. Only the scene-data products are retained in this repository.
+# Pretriangulated PocketTrack handoff
+
+An optional `[pockettrack].pretriangulated_model` config-relative path points to a completed fixed-pose binary COLMAP model, with its `report.json` in the parent directory and an explicit `matching_database` snapshot. SfM validates every ingest image, fixed pose, calibration, point tracks, colors and completion counts before copying the binary model and original ingested JPEGs into its standard handoff. No triangulation or independent holdout is performed on this path.

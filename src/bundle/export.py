@@ -17,6 +17,7 @@ from scipy.spatial.transform import Rotation
 from tqdm.auto import tqdm
 
 from src.bundle.geometry import ALIGNED_TO_VIEWER, transform
+from src.bundle.navigation import floor_at, outline
 
 
 def write_glb(path, vertices, faces, colors=None):
@@ -214,14 +215,20 @@ def write_video(paths, times, target, source=None):
     )
 
 
-def write_maps(vertices, colors, frame, grid, out):
-    """Minimap is independent RGB-D geometry, not splat-derived navigation."""
+def write_maps(vertices, colors, frame, grid, out, outline_margin_m=1.2):
+    """Minimap is independent RGB-D geometry, not splat-derived navigation.
+
+    Heights are measured from the local floor (``grid["floor"]``) when the grid has one. The
+    walkable outline is the walk grid with holes filled, grown by ``outline_margin_m``: the
+    viewer's off-map test allows 1.2 m from the walk grid, so the outline must not be stricter.
+    """
     xyz = transform(vertices, frame["floor_from_world"])
     ny, nx = grid["walk"].shape
-    ij = ((xyz[:, :2] - grid["origin"]) / grid["cell"]).astype(int)
+    ij = np.floor((xyz[:, :2] - grid["origin"]) / grid["cell"]).astype(int)
+    height = xyz[:, 2] - floor_at(grid, xyz) if "floor" in grid else xyz[:, 2]
     keep = (
-        (xyz[:, 2] >= -0.15)
-        & (xyz[:, 2] <= 1.9)
+        (height >= -0.15)
+        & (height <= 1.9)
         & (ij[:, 0] >= 0)
         & (ij[:, 0] < nx)
         & (ij[:, 1] >= 0)
@@ -235,7 +242,8 @@ def write_maps(vertices, colors, frame, grid, out):
     rgba = np.column_stack([sums / np.maximum(counts, 1)[:, None], (counts > 0) * 255])
     # Floor +y is viewer -z, so flip the image vertically for both maps.
     Image.fromarray(np.uint8(rgba.reshape(ny, nx, 4)[::-1])).save(out / "minimap.png")
-    Image.fromarray(np.uint8(grid["walk"][::-1]) * 255).save(out / "walkable.png")
+    area = outline(grid["walk"], grid["cell"], outline_margin_m)
+    Image.fromarray(np.uint8(area[::-1]) * 255).save(out / "walkable.png")
     lo = np.asarray(grid["origin"])
     hi = lo + np.array([nx, ny]) * grid["cell"]
     bounds = {
@@ -245,5 +253,11 @@ def write_maps(vertices, colors, frame, grid, out):
         "z": [-hi[1] / 1.5, -lo[1] / 1.5],
     }
     minimap = dict(url="minimap.png", **bounds)
-    walkable = dict(url="walkable.png", **bounds, y=[0.25, 1.6], share=float(np.mean(grid["walk"])))
+    walkable = dict(
+        url="walkable.png",
+        **bounds,
+        y=[0.25, 1.6],
+        share=float(np.mean(area)),
+        outline_margin_m=float(outline_margin_m),
+    )
     return minimap, walkable

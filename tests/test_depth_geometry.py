@@ -61,3 +61,35 @@ def test_sources_use_tracks_and_reject_colocated_camera():
         point_views=solution.point_views,
     )
     assert choose_sources(scaled, count=2) == plan
+
+
+def _reference_sources(solution, count, min_angle, max_angle):
+    """The original per-pair loop, kept here as the specification."""
+    centres = np.stack([c.centre for c in solution.cameras])
+    scores = [{} for _ in centres]
+    for point, views in zip(solution.points, solution.point_views, strict=True):
+        views = np.unique(views).astype(int)
+        rays = point - centres[views]
+        norm = np.linalg.norm(rays, axis=1)
+        for a, i in enumerate(views):
+            for b, j in enumerate(views):
+                if i == j or norm[a] <= 0 or norm[b] <= 0:
+                    continue
+                if np.linalg.norm(centres[i] - centres[j]) < 1e-8:
+                    continue
+                cosine = np.clip(np.dot(rays[a], rays[b]) / (norm[a] * norm[b]), -1, 1)
+                if min_angle <= np.degrees(np.arccos(cosine)) <= max_angle:
+                    scores[i][int(j)] = scores[i].get(int(j), 0) + 1
+    return [sorted(s, key=lambda j: (-s[j], j))[:count] for s in scores]
+
+
+def test_vectorized_sources_match_reference_loop():
+    rng = np.random.default_rng(7)
+    cameras = [Camera(tuple(rng.uniform(-2, 2, 3))) for _ in range(30)]
+    cameras.append(Camera(tuple(cameras[0].centre)))  # colocated duplicate
+    points = rng.uniform(-5, 5, (400, 3)) + np.array([0, 0, 8])
+    views = [rng.choice(len(cameras), rng.integers(1, 9), replace=True) for _ in points]
+    solution = SimpleNamespace(cameras=cameras, points=points, point_views=views)
+    for count, lo, hi in ((7, 1.0, 45.0), (3, 5.0, 20.0)):
+        expected = _reference_sources(solution, count, lo, hi)
+        assert choose_sources(solution, count, lo, hi) == expected
