@@ -185,6 +185,7 @@ def predict_frames(ctx, config):
         faces,
         floor_centers,
         float(ctx.config.get("bundle", {}).get("nav_cell", 0.1)),
+        floor_mode=str(ctx.config.get("bundle", {}).get("floor_mode", "auto")),
     )
     save_geometry(output, frame, grid)
     rooms = room_records(grid)

@@ -102,6 +102,9 @@ special_instructions = ""
 
 [bundle]
 nav_cell = 0.1
+floor_mode = "auto"              # auto | plane | local. local: per-cell floor heights for tiered
+                                 # or split-level spaces; auto picks local when the floor under the
+                                 # capture path spans > 0.5 m, else one floor plane.
 sog_device = "cpu"
 sog_max_sh = 3
 # Optional local overrides used by the bundle/export modules:

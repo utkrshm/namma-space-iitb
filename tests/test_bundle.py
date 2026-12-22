@@ -16,14 +16,16 @@ from PIL import Image
 from plyfile import PlyData, PlyElement
 
 from src.bundle import run
-from src.bundle.export import viewer_poses, write_glb, write_maps, write_video
+from src.bundle.export import building_outline, viewer_poses, write_glb, write_maps, write_video
 from src.bundle.geometry import (
     estimate_frame,
+    floating_faces,
     grid_record,
     navigation,
     read_mesh,
     room_records,
     save_geometry,
+    start_view,
     transform,
 )
 from src.bundle.schema import validate_index, validate_scene
@@ -75,11 +77,15 @@ def test_floor_mesh_splat_camera_label_share_exact_transform(tmp_path):
     assert kind == b"BIN\0"
     binary = data[28 + size : 28 + size + binary_size]
     positions = np.frombuffer(
-        binary, "<f4", count=len(vertices) * 3,
+        binary,
+        "<f4",
+        count=len(vertices) * 3,
         offset=doc["bufferViews"][0]["byteOffset"],
     ).reshape(-1, 3)
     indices = np.frombuffer(
-        binary, "<u4", count=faces.size,
+        binary,
+        "<u4",
+        count=faces.size,
         offset=doc["bufferViews"][1]["byteOffset"],
     ).reshape(-1, 3)
     np.testing.assert_allclose(positions[indices], floor[faces], atol=1e-6)
@@ -103,7 +109,10 @@ def test_mesh_navigation_maps_and_grid_encoding(tmp_path):
     assert minimap["z"][0] < 0 < minimap["z"][1]
     assert walkable["share"] > 0
     with Image.open(tmp_path / "walkable.png") as image:
-        np.testing.assert_array_equal(np.array(image), grid["walk"][::-1] * 255)
+        allowed = np.array(image)[::-1] > 127
+    # The outline covers every walkable cell (and what lies between them), never less.
+    assert allowed[grid["walk"]].all()
+    np.testing.assert_array_equal(allowed, building_outline(grid["walk"], grid["cell"]))
     record = grid_record(grid)
     decoded = np.frombuffer(base64.b64decode(record["clear_b64"]), np.uint8).reshape(
         grid["walk"].shape
@@ -261,7 +270,104 @@ def test_full_bundle_real_converter_and_schema(tmp_path):
         str(p.relative_to(bundle)) for p in (bundle / "assets").rglob("*") if p.is_file()
     }
     assert not any(
-        p.suffix in {".js", ".mjs", ".ts", ".css", ".html", ".map"}
-        for p in bundle.rglob("*")
+        p.suffix in {".js", ".mjs", ".ts", ".css", ".html", ".map"} for p in bundle.rglob("*")
     )
     assert not any(p.is_symlink() for p in (tmp_path / "bundle").rglob("*"))
+
+
+def tiered_fixture():
+    """Seating-like floor: 0.2 m steps down from x=0 to x=6, a flat lower floor to x=10, and a
+    0.5 m high bed (top and sides) on the lower floor at x 7.5..8.5, y 2..3. Floor metres z up."""
+    vertices, faces = [], []
+
+    def quad(a, b, c, d):
+        start = len(vertices)
+        vertices.extend([a, b, c, d])
+        faces.extend([[start, start + 1, start + 2], [start, start + 2, start + 3]])
+
+    for i in range(40):
+        for j in range(16):
+            x, y = i * 0.25, j * 0.25
+            z = -0.2 * min(int(x), 6)
+            quad([x, y, z], [x + 0.25, y, z], [x + 0.25, y + 0.25, z], [x, y + 0.25, z])
+    low, top = -1.2, -0.7
+    quad([7.5, 2, top], [8.5, 2, top], [8.5, 3, top], [7.5, 3, top])
+    for (x0, y0), (x1, y1) in (
+        ((7.5, 2), (8.5, 2)),
+        ((8.5, 2), (8.5, 3)),
+        ((8.5, 3), (7.5, 3)),
+        ((7.5, 3), (7.5, 2)),
+    ):
+        quad([x0, y0, low], [x1, y1, low], [x1, y1, top], [x0, y0, top])
+    path_x = np.linspace(0.3, 9.7, 60)
+    cameras = np.column_stack(
+        [path_x, np.full_like(path_x, 1.2), -0.2 * np.minimum(path_x.astype(int), 6) + 1.5]
+    )
+    return np.asarray(vertices, float), np.asarray(faces, np.int32), cameras
+
+
+def cell_of(grid, x, y):
+    i, j = ((np.array([x, y]) - grid["origin"]) / grid["cell"]).astype(int)
+    return j, i
+
+
+def test_local_floor_follows_tiers_and_keeps_furniture_out():
+    vertices, faces, cameras = tiered_fixture()
+    plane = navigation(vertices, faces, cameras, 0.1, floor_mode="plane")
+    local = navigation(vertices, faces, cameras, 0.1)  # auto: the floor spans 1.2 m
+    # One floor plane loses the lower level; local floors keep both ends of the path.
+    assert not plane["walk"][cell_of(plane, 9.0, 1.2)]
+    for x in (0.5, 3.5, 9.0):
+        assert local["walk"][cell_of(local, x, 1.2)], x
+    assert abs(local["floor"][cell_of(local, 9.0, 1.2)] - (-1.2)) < 0.05
+    assert abs(local["floor"][cell_of(local, 0.5, 1.2)]) < 0.05
+    # The bed top is a raised level next to the path, never walkable floor.
+    assert not local["walk"][cell_of(local, 8.0, 2.5)]
+
+
+def test_local_floor_grid_exports_heights_and_a_start_on_the_lowest_floor():
+    vertices, faces, cameras = tiered_fixture()
+    grid = navigation(vertices, faces, cameras, 0.1)
+    # The viewer's floor heights: every cell, int16 centimetres, the lower floor at -1.2 m.
+    record = grid_record(grid)["floor"]
+    heights = np.frombuffer(base64.b64decode(record["b64"]), "<i2").reshape(grid["walk"].shape)
+    # Smoothed by 0.3 m: within a few centimetres of the measured floor away from the steps.
+    assert (
+        abs(heights[cell_of(grid, 9.0, 1.2)] + 120) <= 2
+        and abs(heights[cell_of(grid, 0.5, 1.2)]) <= 2
+    )
+    # The start: on the lower floor, where the path runs, facing up the steps (toward -x).
+    start, look, eye = start_view(grid, cameras)
+    assert abs(start[2] - (-1.2)) < 0.05 and start[0] > 6.0
+    assert look[0] < -0.9 and abs(eye - 1.5) < 0.05
+
+
+def test_collider_leaves_out_floating_pieces_only():
+    vertices, faces, cameras = tiered_fixture()
+    grid = navigation(vertices, faces, cameras, 0.1)
+    # A loose sheet 2.4 m over the lower floor; the bed top (0.5 m up) and the floor stay.
+    start = len(vertices)
+    sheet = [[9.0, 0.5, 1.2], [9.5, 0.5, 1.2], [9.5, 1.0, 1.2], [9.0, 1.0, 1.2]]
+    vertices = np.vstack([vertices, sheet])
+    faces = np.vstack([faces, [[start, start + 1, start + 2], [start, start + 2, start + 3]]])
+    floating = floating_faces(vertices, faces, grid)
+    assert floating[-2:].all() and not floating[:-2].any()
+
+
+def test_auto_floor_mode_keeps_one_plane_for_flat_scenes():
+    _, vertices, faces = geometry_fixture()
+    cameras = np.array([[0, 0, 1.5], [1.0, 0.5, 1.5]])
+    auto = navigation(vertices, faces, cameras, 0.1)
+    plane = navigation(vertices, faces, cameras, 0.1, floor_mode="plane")
+    np.testing.assert_array_equal(auto["walk"], plane["walk"])
+    with pytest.raises(ValueError, match="floor_mode"):
+        navigation(vertices, faces, cameras, 0.1, floor_mode="terraced")
+
+
+def test_building_outline_fills_blocks_enclosed_by_aisles():
+    # A 3 m seat block (not walkable) ringed by 1 m aisles: inside the building, not a hole.
+    walk = np.zeros((90, 90), bool)
+    walk[10:60, 10:20] = walk[10:60, 50:60] = walk[10:20, 10:60] = walk[50:60, 10:60] = True
+    outline = building_outline(walk, 0.1)
+    assert outline[35, 35] and outline[walk].all()
+    assert not outline[0, 0] and not outline[89, 35]  # 3 m beyond the outer aisle

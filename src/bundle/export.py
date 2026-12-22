@@ -214,6 +214,30 @@ def write_video(paths, times, target, source=None):
     )
 
 
+def building_outline(walk, cell, gap_m=0.6, margin_m=1.2):
+    """Where free fly may go (walkable.png): inside the building, not only the walkable cells.
+
+    The viewer drops the camera the moment it leaves this map, so it must cover what lies
+    between walkable floor too: obstacle margins, furniture and seat blocks enclosed by aisles.
+    Walkable cells, gaps up to 2 * gap_m closed, enclosed holes filled, plus a margin_m rim:
+    the viewer's own off-map distance from walkable floor (OUT_M = 1.2 m, web-viewer
+    src/fall.ts), so this map never drops the camera sooner than that rule. Walls still stop
+    the camera through the mesh collider.
+    """
+    from scipy import ndimage
+
+    def disk(radius_m):
+        r = max(1, round(radius_m / cell))
+        y, x = np.ogrid[-r : r + 1, -r : r + 1]
+        return x * x + y * y <= r * r
+
+    pad = max(1, round(gap_m / cell)) + 1
+    padded = np.pad(walk, pad)
+    closed = ndimage.binary_closing(padded, structure=disk(gap_m))[pad:-pad, pad:-pad]
+    inside = ndimage.binary_fill_holes(closed)
+    return inside | ndimage.binary_dilation(walk, structure=disk(margin_m))
+
+
 def write_maps(vertices, colors, frame, grid, out):
     """Minimap is independent RGB-D geometry, not splat-derived navigation."""
     xyz = transform(vertices, frame["floor_from_world"])
@@ -235,7 +259,8 @@ def write_maps(vertices, colors, frame, grid, out):
     rgba = np.column_stack([sums / np.maximum(counts, 1)[:, None], (counts > 0) * 255])
     # Floor +y is viewer -z, so flip the image vertically for both maps.
     Image.fromarray(np.uint8(rgba.reshape(ny, nx, 4)[::-1])).save(out / "minimap.png")
-    Image.fromarray(np.uint8(grid["walk"][::-1]) * 255).save(out / "walkable.png")
+    outline = building_outline(grid["walk"], grid["cell"])
+    Image.fromarray(np.uint8(outline[::-1]) * 255).save(out / "walkable.png")
     lo = np.asarray(grid["origin"])
     hi = lo + np.array([nx, ny]) * grid["cell"]
     bounds = {
@@ -245,5 +270,12 @@ def write_maps(vertices, colors, frame, grid, out):
         "z": [-hi[1] / 1.5, -lo[1] / 1.5],
     }
     minimap = dict(url="minimap.png", **bounds)
-    walkable = dict(url="walkable.png", **bounds, y=[0.25, 1.6], share=float(np.mean(grid["walk"])))
+    # Camera height limits (viewer units, 1 = 1.5 m): 0.375 m above the lowest walkable floor to
+    # 2.4 m above the highest; one floor at z = 0 gives the old [0.25, 1.6].
+    floor = grid.get("floor")
+    low, high = 0.0, 0.0
+    if floor is not None and np.isfinite(floor).any():
+        low, high = float(np.nanmin(floor)), float(np.nanmax(floor))
+    y = [(low + 0.375) / 1.5, (high + 2.4) / 1.5]
+    walkable = dict(url="walkable.png", **bounds, y=y, share=float(np.mean(outline)))
     return minimap, walkable

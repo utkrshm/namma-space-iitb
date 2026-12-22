@@ -20,13 +20,39 @@ from src.bundle.export import (
     write_sog,
     write_video,
 )
-from src.bundle.geometry import grid_record, read_mesh, transform
+from src.bundle.geometry import (
+    FLOATING_LIFT_M,
+    floating_faces,
+    grid_record,
+    read_mesh,
+    start_view,
+    transform,
+)
 from src.bundle.schema import validate_index, validate_scene
 from src.contracts import require_files
 
 
 def _write(path, data):
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+
+
+def _start_record(grid, frame, camera_floor):
+    """meta.json ``start`` for local floors (``start_view``): viewer position and level look."""
+    floor_point, look, eye = start_view(grid, camera_floor)
+    viewer_from_floor = np.asarray(frame["viewer_from_floor"], float).reshape(4, 4)
+    eye_point = floor_point + np.array([0.0, 0.0, eye])
+    direction = viewer_from_floor[:3, :3] @ [look[0], look[1], 0.0]
+    return {
+        "position": transform(eye_point[None], viewer_from_floor)[0].tolist(),
+        "look": (direction / np.linalg.norm(direction)).tolist(),
+        "floor_xy_m": floor_point[:2].tolist(),
+        "floor_z_m": float(floor_point[2]),
+        "eye_height_m": eye,
+        "rule": (
+            "lowest floor level, at least 1 m from its edge, where most capture cameras stood; "
+            "facing the higher floor"
+        ),
+    }
 
 
 def _search_doc(item, kind):
@@ -85,14 +111,20 @@ def run(ctx):
     progress = tqdm(total=6, desc="Bundle asset export", unit="phase")
     progress.set_postfix_str("mesh and collider")
     write_glb(out / "mesh_web.glb", floor, faces, colors)
-    write_glb(out / "collider.glb", floor, faces)
+    floating = floating_faces(floor, faces, grid)
+    write_glb(out / "collider.glb", floor, faces[~floating])
     _write(
         out / "collider.json",
         {
             "source": "independent RGB-D TSDF mesh",
             "frame": "floor metres z up",
-            "faces": len(faces),
-            "rule": "All reconstructed mesh triangles retained; no plane fitting or splat voxels",
+            "faces": int((~floating).sum()),
+            "floating_faces_removed": int(floating.sum()),
+            "rule": (
+                "Reconstructed mesh triangles minus floating pieces (connected pieces other than "
+                f"the largest whose lowest point is over {FLOATING_LIFT_M} m above the floor "
+                "under it); no plane fitting or splat voxels"
+            ),
         },
     )
     progress.update()
@@ -161,6 +193,11 @@ def run(ctx):
     if not required.issubset(splat.data.dtype.names) or not len(splat):
         raise ValueError("Training scene.ply is not a nonempty Gaussian splat")
     write_sog(ply, out / "scene.sog", config)
+    start = None
+    if "surface" in grid:
+        start = _start_record(grid, frame, camera_floor)
+        nav["start_xy_m"] = start["floor_xy_m"]
+        _write(out / "nav_bundle.json", nav)
     progress.update()
     progress.set_postfix_str("scene metadata validation")
     viewer_vertices = transform(vertices, frame["viewer_from_world"])
@@ -185,6 +222,7 @@ def run(ctx):
         "poster": "poster.jpg",
         "poses": {"url": "poses.json", "count": len(poses)},
         "start_t": times[0],
+        **({"start": start} if start else {}),
         "minimap": minimap,
         "walkable": walkable,
         "bounds": {"min": viewer_vertices.min(0).tolist(), "max": viewer_vertices.max(0).tolist()},

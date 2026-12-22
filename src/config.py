@@ -125,13 +125,15 @@ def load_config(path: str | Path) -> dict:
             "max_new_tokens",
             "dedup_radius_m",
         },
-        "bundle": {"nav_cell", "node_modules_dir", "sog_device", "sog_max_sh"},
+        "bundle": {"nav_cell", "floor_mode", "node_modules_dir", "sog_device", "sog_max_sh"},
         "runtime": {"device", "resume"},
     }
     for section, keys in allowed.items():
         unknown = set(config[section]) - keys
         if unknown:
             raise ValueError(f"Unknown settings in [{section}]: {sorted(unknown)}")
+    if config["bundle"].get("floor_mode", "auto") not in ("auto", "plane", "local"):
+        raise ValueError("bundle.floor_mode must be auto, plane or local")
     for subsection, keys in (
         ("blocks", {"enabled", "count", "max_images", "gaussian_count", "steps", "overlap"}),
         ("joint", {"steps", "gaussian_count"}),
