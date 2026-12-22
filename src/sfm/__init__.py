@@ -9,6 +9,8 @@ from .evaluation import (
     umeyama,
 )
 from .frames import export_frames, select_frames
+from .low_light_benchmark import benchmark as benchmark_low_light
+from .low_light_inspection import inspect_benchmark as inspect_low_light_benchmark
 from .matching import build_pairs, planar_fraction
 from .pipeline import run_sfm
 
@@ -27,12 +29,14 @@ def floor_bundle_adjust(*args, **kwargs) -> dict:
 
 __all__ = [
     "SfmConfig",
+    "benchmark_low_light",
     "build_pairs",
     "camera_poses",
     "compare_with_vggt",
     "densify",
     "export_frames",
     "floor_bundle_adjust",
+    "inspect_low_light_benchmark",
     "model_report",
     "planar_fraction",
     "run_sfm",

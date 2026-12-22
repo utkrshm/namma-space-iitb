@@ -278,7 +278,7 @@ def reslice(
     log(f"reslice: {len(weak)} weak segments of {len(audit['segments'])}")
 
     # 2. Extra frames in the weak segments.
-    from .ingest import _decode, _rotation, measure_video
+    from .ingest import _decode, _rotation, enhance_frame, measure_video
 
     source = Path(listing["source"])
     measures_path = run / "frames" / "measures.npz"
@@ -340,7 +340,10 @@ def reslice(
         _decode(source, config.ingest.max_long_side, rotation, wanted) if wanted else []
     ):
         segment = weak[segment_of[index]]
-        undistorted = cv2.remap(rgb, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+        enhanced = enhance_frame(rgb, config.ingest.enhancement)
+        undistorted = cv2.remap(
+            enhanced, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT
+        )
         name = f"x{index:06d}.jpg"
         camera, info = register(
             undistorted,

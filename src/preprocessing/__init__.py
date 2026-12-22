@@ -11,6 +11,8 @@ from .contracts import (
     RotationTransform,
     SelectedFrame,
 )
+from .low_light import enhance_low_light
+from .low_light_capture import prepare_capture as prepare_low_light_capture
 from .pipeline import load_result, preprocess_capture
 
 __all__ = [
@@ -23,6 +25,8 @@ __all__ = [
     "PreprocessResult",
     "RotationTransform",
     "SelectedFrame",
+    "enhance_low_light",
     "load_result",
+    "prepare_low_light_capture",
     "preprocess_capture",
 ]

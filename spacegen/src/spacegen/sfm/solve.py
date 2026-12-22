@@ -29,9 +29,26 @@ from .loops import check_loops
 from .mapping import build_database, run_mapper, undistort
 
 
-def _solve(folder, images, frames, features, matches, config, mapper):
+def _solve(folder, images, frames, features, matches, config, mapper, timing=None):
+    start = time.perf_counter()
+    print(f"COLMAP database and verification started: {folder}", flush=True)
     database = build_database(folder, images, frames, features, matches, config)
-    return run_mapper(folder, database, images, mapper)
+    if timing is not None:
+        timing["verification_database_s"] = timing.get("verification_database_s", 0.0) + (
+            time.perf_counter() - start
+        )
+    print(f"COLMAP database and verification finished: {folder}", flush=True)
+    start = time.perf_counter()
+    print(f"COLMAP {mapper} mapping started: {folder}", flush=True)
+    try:
+        return run_mapper(folder, database, images, mapper)
+    finally:
+        elapsed = time.perf_counter() - start
+        if timing is not None:
+            timing.setdefault("mapper_attempts", []).append(
+                {"mapper": mapper, "folder": str(folder), "wall_s": elapsed}
+            )
+        print(f"COLMAP {mapper} mapping finished in {elapsed:.1f}s: {folder}", flush=True)
 
 
 def continuity(model, frames: list[dict]) -> dict:
@@ -87,7 +104,9 @@ def _quality(models, frames: list[dict], video: bool) -> tuple[float, float]:
     return (round(share, 2), -error)
 
 
-def _map_with_fallbacks(output: Path, images, frames, features, matches, config: SfmConfig):
+def _map_with_fallbacks(
+    output: Path, images, frames, features, matches, config: SfmConfig, timings=None
+):
     """Map with the configured lens model and mapper; when too few frames register (or the
     reprojection error says the lens model is wrong), try the other mapper and then a
     fisheye lens model, and keep the best result in ``<output>/sparse``.
@@ -104,7 +123,14 @@ def _map_with_fallbacks(output: Path, images, frames, features, matches, config:
     for number, (lens, mapper) in enumerate(attempts):
         folder = output if number == 0 else output / f"retry_{lens.lower()}_{mapper}"
         attempt_config = replace(config, camera_model=lens)
-        models = _solve(folder, images, frames, features, matches, attempt_config, mapper)
+        try:
+            models = _solve(
+                folder, images, frames, features, matches, attempt_config, mapper, timings
+            )
+        except Exception as error:
+            tried[f"{lens}/{mapper}"] = {"error": f"{type(error).__name__}: {error}"}
+            print(f"COLMAP attempt {lens}/{mapper} failed: {error}", flush=True)
+            continue
         key = _quality(models, frames, video)
         check = continuity(models[0], frames) if models and video else {}
         tried[f"{lens}/{mapper}"] = {
@@ -156,14 +182,25 @@ def solve_cameras(frames_dir, output_dir, config: SfmConfig | None = None, devic
     names = [frame["name"] for frame in frames]
     timings = {}
 
-    start = time.perf_counter()
     cache = output / "features"
+    print(f"ALIKED extraction started for {len(names)} images", flush=True)
+    start = time.perf_counter()
     extract_features(images, names, cache, config, device)
+    timings["aliked_extraction_s"] = time.perf_counter() - start
+    print(f"ALIKED extraction finished in {timings['aliked_extraction_s']:.1f}s", flush=True)
+
+    start = time.perf_counter()
     features = load_features(cache, names)
     descriptors = global_descriptors(images, names, cache, config, device)
     pairs = build_pairs(descriptors, config)
+    timings["descriptor_retrieval_preparation_s"] = time.perf_counter() - start
+
+    start = time.perf_counter()
     matches, pair_records = match_pairs(cache, features, pairs, config, device)
-    timings["matching_s"] = time.perf_counter() - start
+    timings["lightglue_matching_s"] = time.perf_counter() - start
+    timings["matching_s"] = (
+        timings["descriptor_retrieval_preparation_s"] + timings["lightglue_matching_s"]
+    )
 
     start = time.perf_counter()
     loop_summary = None
@@ -171,7 +208,7 @@ def solve_cameras(frames_dir, output_dir, config: SfmConfig | None = None, devic
     if config.loop_check and listing["kind"] == "video":
         sequential = {k: v for k, v in matches.items() if kinds[k] == "sequential"}
         reference = _solve(
-            output / "reference", images, frames, features, sequential, config, "global"
+            output / "reference", images, frames, features, sequential, config, "global", timings
         )
         matches, loop_summary = check_loops(
             matches,
@@ -187,7 +224,7 @@ def solve_cameras(frames_dir, output_dir, config: SfmConfig | None = None, devic
     timings["loop_check_s"] = time.perf_counter() - start
 
     start = time.perf_counter()
-    models, tried = _map_with_fallbacks(output, images, frames, features, matches, config)
+    models, tried = _map_with_fallbacks(output, images, frames, features, matches, config, timings)
     if not models:
         raise RuntimeError("SfM registered no images; the video may lack texture or overlap")
     timings["mapping_s"] = time.perf_counter() - start

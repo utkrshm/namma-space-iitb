@@ -61,8 +61,17 @@ def run(
     def timed(stage, function):
         log(f"stage {stage}")
         start = time.perf_counter()
-        value = function()
-        report.setdefault("timings_s", {})[stage] = time.perf_counter() - start
+        try:
+            value = function()
+        except Exception:
+            elapsed = time.perf_counter() - start
+            report.setdefault("failed_attempts", []).append({"stage": stage, "wall_s": elapsed})
+            log(f"stage {stage} failed after {elapsed:.2f}s")
+            save()
+            raise
+        elapsed = time.perf_counter() - start
+        report.setdefault("timings_s", {}).setdefault(stage, elapsed)
+        log(f"stage {stage} returned in {elapsed:.2f}s")
         save()
         return value
 
@@ -72,9 +81,11 @@ def run(
         "frames": len(listing["frames"]),
         "decoded_frames": listing.get("decoded_frames"),
         "motion_step": listing.get("motion_step"),
+        "enhancement": listing.get("enhancement", "original"),
     }
     log(f"{len(listing['frames'])} frames")
     if last < 1:
+        save()
         return report
 
     sfm = timed("sfm", lambda: solve_cameras(output / "frames", output / "sfm", config.sfm, device))
@@ -84,6 +95,7 @@ def run(
     log(f"registered {sfm['largest_model']['registered']}/{sfm['frames']} frames")
     solution = load_solution(output / "sfm", output / "frames")
     if last < 2:
+        save()
         return report
 
     depth_dir = None
@@ -103,6 +115,7 @@ def run(
                 "mvs", lambda: compute_mvs(solution, depth_dir, config.mvs, device, log)
             )
     if last < 3:
+        save()
         return report
 
     if config.audit.enabled and config.audit.reslice:
@@ -113,6 +126,7 @@ def run(
         )
         solution = with_extra_frames(solution, output)
     if last < 4:
+        save()
         return report
 
     from .splat_stage import build_splat
@@ -121,6 +135,7 @@ def run(
     report["splat"] = splat
     log(f"splat: {json.dumps(splat.get('val'))}")
     if last < 5:
+        save()
         return report
 
     if config.audit.enabled:
@@ -133,6 +148,7 @@ def run(
             ),
         )
     if last < 6:
+        save()
         return report
 
     if config.fill.enabled:
@@ -140,12 +156,14 @@ def run(
 
         report["fill"] = timed("fill", lambda: fill_gaps(output, config, device, log))
     if last < 7:
+        save()
         return report
 
     from .tour import render_tour
 
     report["tour"] = timed("tour", lambda: render_tour(output, config.tour, device, log))
     if last < 8:
+        save()
         return report
 
     from .demo import render_demo

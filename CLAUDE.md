@@ -33,8 +33,15 @@ Rules for writing lessons:
 - Run `bash -n` on every unattended queue script, save `status=$?` right after the
   command, and gate on a command's own status, never a pipe's: `echo "$(date) exit $?"`
   logs date's status, a `>>>` typo killed a script's last lines unseen, and
-  `pytest | tail -1 && git commit` committed after a failing test.
+  `pytest | tail -1 && git commit` committed after a failing test. Filter a long run's log with
+  `grep --line-buffered`: plain grep into a file held a fine-tune's evaluation output for an hour.
 - Seed random test inputs and keep them clear of thresholds (clipping at 0.98): an
   unseeded `torch.rand` target failed one test run in nine.
+- Change speed tricks and optimiser settings separately, and compare a 10-minute loss curve with a
+  known-good run before any multi-hour training: batch-lr scaling plus MCMC relocation collapsed SJT to 13 dB.
+- Keep MCMC relocation off in our trainer: with ~90% dead Gaussians it moves them all at once and
+  the splat turns into fog (SJT collapsed twice, 12.95 and 13.16 dB held-out).
+- When a background job runs well past its estimate, compare its wall and CPU time (`ps -o etime,time`) and
+  check `nvidia-smi` and `date` before waiting more: a machine stall and dead GPU went unnoticed for 12 hours.
 - Drive the real UI to check every behaviour a narration or doc claims before the user records or
   submits it: "click a label opens a card" was false (the card opens from search or the Rooms panel).

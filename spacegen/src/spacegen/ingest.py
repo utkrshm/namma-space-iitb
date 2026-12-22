@@ -43,6 +43,20 @@ from .contracts import write_atomic, write_text_atomic
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 
+def enhance_frame(rgb: np.ndarray, method: str) -> np.ndarray:
+    """Post-selection luminance enhancement; preserve frame dimensions and pixel coordinates."""
+    if method == "original":
+        return rgb
+    if method not in {"clahe", "clahe_dark"}:
+        raise ValueError(f"Unsupported ingest enhancement: {method}")
+
+    ycc = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
+    if method == "clahe_dark" and np.median(ycc[::4, ::4, 0]) >= 55:
+        return rgb
+    ycc[:, :, 0] = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(ycc[:, :, 0])
+    return cv2.cvtColor(ycc, cv2.COLOR_YCrCb2RGB)
+
+
 def sharpness(gray: np.ndarray) -> float:
     """75th percentile of tile Laplacian variances (robust to plain walls in part of a frame)."""
     laplacian = cv2.Laplacian(gray, cv2.CV_32F)
@@ -196,10 +210,17 @@ def _write(path: Path, rgb: np.ndarray, quality: int) -> None:
 def ingest(source: str | Path, output_dir: str | Path, config: IngestConfig | None = None) -> dict:
     """Write ``frames/``; a finished ingest of the same source is reused."""
     config = config or IngestConfig()
+    if config.enhancement not in {"original", "clahe", "clahe_dark"}:
+        raise ValueError(f"Unsupported ingest enhancement: {config.enhancement}")
     source, output = Path(source).resolve(), Path(output_dir).resolve()
     listing_path = output / "frames.json"
     if listing_path.exists():
         listing = json.loads(listing_path.read_text())
+        if (
+            listing["source"] == str(source)
+            and listing.get("enhancement", "original") != config.enhancement
+        ):
+            raise ValueError("Existing ingest uses a different enhancement; use a fresh directory")
         if listing["source"] == str(source) and all(
             (output / "images" / f["name"]).exists() for f in listing["frames"]
         ):
@@ -214,6 +235,7 @@ def ingest(source: str | Path, output_dir: str | Path, config: IngestConfig | No
         raise FileNotFoundError(source)
     if len(listing["frames"]) < 3:
         raise ValueError(f"Only {len(listing['frames'])} usable frames in {source}")
+    listing["enhancement"] = config.enhancement
     write_text_atomic(listing_path, json.dumps(listing, indent=1) + "\n")
     return listing
 
@@ -229,7 +251,9 @@ def _ingest_images(source: Path, output: Path, config: IngestConfig) -> dict:
             raise OSError(f"Unreadable image {path}")
         rgb = _resize(rgb[..., ::-1], config.max_long_side)
         name = f"{position:05d}.jpg"
-        _write(output / "images" / name, rgb, config.jpeg_quality)
+        _write(
+            output / "images" / name, enhance_frame(rgb, config.enhancement), config.jpeg_quality
+        )
         gray = cv2.cvtColor(_resize(rgb, config.analysis_long_side), cv2.COLOR_RGB2GRAY)
         frames.append(
             {
@@ -256,7 +280,9 @@ def _ingest_video(source: Path, output: Path, config: IngestConfig) -> dict:
     for index, _, rgb in _decode(source, config.max_long_side, rotation, set(chosen)):
         number = by_index[index]
         name = f"{number:05d}.jpg"
-        _write(output / "images" / name, rgb, config.jpeg_quality)
+        _write(
+            output / "images" / name, enhance_frame(rgb, config.enhancement), config.jpeg_quality
+        )
         frames.append(
             {
                 "name": name,

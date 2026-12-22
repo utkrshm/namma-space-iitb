@@ -20,6 +20,7 @@ class IngestConfig:
     analysis_long_side: int = 480
     max_long_side: int = 1920
     jpeg_quality: int = 95
+    enhancement: str = "original"  # original | clahe | clahe_dark (after selection)
     # Accumulated median flow (fraction of the image diagonal) between chosen frames.
     motion_step: float = 0.035
     max_gap_s: float = 0.75

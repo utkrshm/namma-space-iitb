@@ -106,16 +106,24 @@ def planar_fraction(xy_a: np.ndarray, xy_b: np.ndarray, ransac_px: float) -> tup
     """Fundamental-matrix inliers and the fraction of them one homography explains."""
     if len(xy_a) < 16:
         return 0, 1.0
-    _, mask = cv2.findFundamentalMat(xy_a, xy_b, cv2.USAC_MAGSAC, ransac_px, 0.999, 10000)
+    try:
+        _, mask = cv2.findFundamentalMat(
+            xy_a, xy_b, cv2.USAC_MAGSAC, ransac_px, 0.999, 10000
+        )
+    except cv2.error:
+        return 0, 1.0
     if mask is None:
         return 0, 1.0
     inliers = mask.ravel().astype(bool)
     count = int(inliers.sum())
     if count < 16:
         return count, 1.0
-    _, plane = cv2.findHomography(
-        xy_a[inliers], xy_b[inliers], cv2.USAC_MAGSAC, 2 * ransac_px, confidence=0.999
-    )
+    try:
+        _, plane = cv2.findHomography(
+            xy_a[inliers], xy_b[inliers], cv2.USAC_MAGSAC, 2 * ransac_px, confidence=0.999
+        )
+    except cv2.error:
+        return count, 1.0
     on_plane = int(plane.sum()) if plane is not None else count
     return count, on_plane / count
 

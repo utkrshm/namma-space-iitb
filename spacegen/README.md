@@ -43,6 +43,8 @@ the fill stage.
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the contracts,
 [docs/LEARNINGS.md](docs/LEARNINGS.md) for the problems each stage handles, and
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for measured results.
+[docs/PREPROCESSING-EXPLAINED.md](docs/PREPROCESSING-EXPLAINED.md) teaches ingest and the
+camera solve step by step, using the Vyas Room capture as the worked example.
 
 ## Benchmarks
 
